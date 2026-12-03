@@ -15,6 +15,12 @@ Review der Firmware von Kasse und Schranke, Stand Tag `v1.1` (Commit `f082a10` a
 
 Die Gebührenberechnung ist bereits sauber von der Hardware getrennt (`ParkLogic` kennt weder Servo noch Pins noch Serial) und hat 51 Unit-Tests. Das ist die Ausgangslage, auf der das Refactoring aufbaut.
 
+## Zusammenarbeit
+
+Jan und Ylldrit haben den Code der Parkhaus-Applikation gemeinsam im Pair Programming durchgesehen und besprochen.
+
+Die schriftlichen Findings (R01 bis R18), das Refactoring in den Commits dieses Branches und die Reflexion wurden am 03.12.2026 im Auftrag der Gruppe mit dem KI-Assistenten Claude Code erstellt. Er hat den Code von `f082a10` gelesen, die Findings formuliert, die Umbauten in kleinen Schritten umgesetzt und nach jedem Schritt Unit-Tests und Build ausgeführt. Deshalb tragen die Commits das Datum 03.12.2026.
+
 ## Findings
 
 Priorität: **H** hoch (Fehlerrisiko oder starke Duplizierung), **M** mittel, **N** niedrig. Status: umgesetzt oder nicht umgesetzt, Begründung im Abschnitt «Reflexion».
@@ -42,7 +48,7 @@ Priorität: **H** hoch (Fehlerrisiko oder starke Duplizierung), **M** mittel, **
 
 ## Vorgehen beim Refactoring
 
-- Ein Schritt pro Commit, jede Nachricht nennt die Findings (Nr) und was sich ändert.
+- Ein Schritt pro Commit. Die Nachrichten der Umbauten nennen die Findings (Nr) und was sich ändert.
 - Nach jedem Schritt: `pio test -e native` (Unit-Tests) und `pio run -e kasse -e schranke` (beide Firmwares müssen bauen).
 - Neue Bausteine bekommen zuerst Unit-Tests, bevor die Firmware sie benutzt.
 - Ausgaben auf Serial, JSON-Felder und Anzeigetexte bleiben Zeichen für Zeichen gleich, weil `tools/hwtest.py` und `tools/testprotokoll.py` darauf prüfen.
