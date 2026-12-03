@@ -6,6 +6,8 @@
 #include <stdarg.h>
 #include <string>
 #include <vector>
+#include "EventLog.h"
+#include "LineBuffer.h"
 #include "ParkLogic.h"
 #include "ParkProtocol.h"
 #include "config.h"
@@ -62,9 +64,8 @@ static bool callOutbound = false;
 static uint32_t callStartMs = 0;
 static uint32_t lastCallPollMs = 0;
 
-static std::vector<std::string> eventLog;
-static char inputBuffer[64];
-static uint8_t inputLength = 0;
+static EventLog eventLog(SCHRANKE_LOG_LINES);
+static LineBuffer serialLine(SERIAL_LINE_MAX);
 
 static void logEvent(const char *fmt, ...) {
   va_list args;
@@ -73,10 +74,7 @@ static void logEvent(const char *fmt, ...) {
   va_end(args);
   std::string line = "t=" + toDecimal(millis() / 1000) + "s " + message;
   Serial.println(line.c_str());
-  eventLog.push_back(line);
-  if (eventLog.size() > 20) {
-    eventLog.erase(eventLog.begin());
-  }
+  eventLog.add(line);
 }
 
 // ---- Schranken (US1, US6) ---------------------------------------------------
@@ -332,9 +330,10 @@ static void handleStatus() {
                      std::to_string(lastFree) + ",\"capacity\":" + std::to_string(lastCapacity) +
                      ",\"entry\":" + gateJson(entryGate) + ",\"exit\":" + gateJson(exitGate) +
                      ",\"latencyMs\":" + std::to_string(lastLatencyMs) + ",\"log\":[";
-  for (size_t i = 0; i < eventLog.size(); i++) {
+  const std::vector<std::string> &logLines = eventLog.lines();
+  for (size_t i = 0; i < logLines.size(); i++) {
     // Oeffentlich einsehbar: Kennzeichen nur als Pseudonym ausgeben (US8 / AC2, Befund F1)
-    json += std::string(i ? "," : "") + jsonQuote(maskIdInLogLine(eventLog[eventLog.size() - 1 - i]));
+    json += std::string(i ? "," : "") + jsonQuote(maskIdInLogLine(logLines[logLines.size() - 1 - i]));
   }
   json += "]}";
   sendJson(200, json);
@@ -375,8 +374,8 @@ static void handleCommand(char *line) {
   if (strcmp(cmd, "status") == 0) {
     printStatus();
   } else if (strcmp(cmd, "log") == 0) {
-    for (size_t i = 0; i < eventLog.size(); i++) {
-      Serial.println(eventLog[i].c_str());
+    for (size_t i = 0; i < eventLog.lines().size(); i++) {
+      Serial.println(eventLog.lines()[i].c_str());
     }
     Serial.println("LOG_END");
   } else if (strcmp(cmd, "enter") == 0) {
@@ -401,15 +400,8 @@ static void handleCommand(char *line) {
 
 static void readSerial() {
   while (Serial.available() > 0) {
-    char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (inputLength > 0) {
-        inputBuffer[inputLength] = '\0';
-        handleCommand(inputBuffer);
-        inputLength = 0;
-      }
-    } else if (inputLength < sizeof(inputBuffer) - 1) {
-      inputBuffer[inputLength++] = c;
+    if (serialLine.push((char)Serial.read())) {
+      handleCommand(serialLine.take());
     }
   }
 }
@@ -443,7 +435,7 @@ static void keepWifi() {
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
 

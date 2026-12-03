@@ -1,6 +1,7 @@
 #ifndef PARK_CONFIG_H
 #define PARK_CONFIG_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // Gemeinsame Konfiguration von Kassen-Pico und Schranken-Pico.
@@ -24,6 +25,12 @@
 // /api/entry, /api/exit, /api/call und /api/callstatus mit 401 ab (Befund F3). Fuer den echten
 // Betrieb aendern, die Uebertragung ist unverschluesseltes HTTP im geschlossenen WLAN.
 #define DEVICE_TOKEN "ps-geraet-2026"
+
+// Serielle Konsole (USB) und Ereignisprotokoll, auf beiden Picos gleich aufgebaut.
+const uint32_t SERIAL_BAUD = 115200;
+const size_t SERIAL_LINE_MAX = 63;       // laengste Kommandozeile in Zeichen
+const size_t KASSE_LOG_LINES = 30;       // Zeilen im Ereignisprotokoll der Kasse
+const size_t SCHRANKE_LOG_LINES = 20;    // Zeilen im Ereignisprotokoll der Schranke
 
 // Parkhaus (US2): kleine Kapazitaet, damit "Besetzt" in der Demo schnell erreichbar ist.
 const uint32_t PARK_CAPACITY = 5;

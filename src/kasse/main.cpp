@@ -4,6 +4,8 @@
 #include <stdarg.h>
 #include <string>
 #include <vector>
+#include "EventLog.h"
+#include "LineBuffer.h"
 #include "ParkLogic.h"
 #include "ParkProtocol.h"
 #include "config.h"
@@ -39,10 +41,8 @@ struct ServiceCall {
 
 static std::vector<ServiceCall> calls;
 static uint32_t nextCallNo = 1;
-static std::vector<std::string> eventLog;
-
-static char inputBuffer[64];
-static uint8_t inputLength = 0;
+static EventLog eventLog(KASSE_LOG_LINES);
+static LineBuffer serialLine(SERIAL_LINE_MAX);
 static uint32_t lastTickMs = 0;
 
 static uint32_t simNow() { return simClock.nowSeconds(); }
@@ -55,17 +55,7 @@ static void logEvent(const char *fmt, ...) {
   va_end(args);
   std::string line = formatSimTime(simNow()) + " " + message;
   Serial.println(line.c_str());
-  eventLog.push_back(line);
-  if (eventLog.size() > 30) {
-    eventLog.erase(eventLog.begin());
-  }
-}
-
-// Ersetzt ein geloeschtes Kennzeichen im Ereignisprotokoll durch sein Pseudonym (US8 / AC1).
-static void anonymizeLog(const std::string &id) {
-  for (size_t i = 0; i < eventLog.size(); i++) {
-    eventLog[i] = maskIdInLogLine(eventLog[i], id);
-  }
+  eventLog.add(line);
 }
 
 static void sendJson(int code, const std::string &body) {
@@ -256,8 +246,9 @@ static void handleStaffState() {
             ",\"paid\":" + jsonQuote(r.hasPaid ? formatChf(r.paidRappen) : "") + "}";
   }
   json += "],\"log\":[";
-  for (size_t i = 0; i < eventLog.size(); i++) {
-    json += std::string(i ? "," : "") + jsonQuote(eventLog[eventLog.size() - 1 - i]);
+  const std::vector<std::string> &logLines = eventLog.lines();
+  for (size_t i = 0; i < logLines.size(); i++) {
+    json += std::string(i ? "," : "") + jsonQuote(logLines[logLines.size() - 1 - i]);
   }
   json += "]}";
   sendJson(200, json);
@@ -385,15 +376,8 @@ static void handleCommand(char *line) {
 
 static void readSerial() {
   while (Serial.available() > 0) {
-    char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (inputLength > 0) {
-        inputBuffer[inputLength] = '\0';
-        handleCommand(inputBuffer);
-        inputLength = 0;
-      }
-    } else if (inputLength < sizeof(inputBuffer) - 1) {
-      inputBuffer[inputLength++] = c;
+    if (serialLine.push((char)Serial.read())) {
+      handleCommand(serialLine.take());
     }
   }
 }
@@ -409,7 +393,7 @@ static void startAccessPoint() {
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
 
@@ -449,7 +433,7 @@ void loop() {
     std::vector<std::string> removedIds;
     uint32_t removed = db.purge(simNow(), &removedIds);
     for (size_t i = 0; i < removedIds.size(); i++) {
-      anonymizeLog(removedIds[i]);  // Kennzeichen auch aus dem Ereignisprotokoll entfernen (Befund F2)
+      eventLog.anonymize(removedIds[i]);  // Kennzeichen auch aus dem Ereignisprotokoll entfernen (Befund F2)
     }
     if (removed > 0) {
       logEvent("PURGE removed=%u retention=%uh", (unsigned)removed, (unsigned)(RETENTION_SECONDS / 3600));
