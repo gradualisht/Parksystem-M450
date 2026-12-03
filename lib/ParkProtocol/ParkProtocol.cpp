@@ -35,16 +35,13 @@ std::string toDecimal(uint32_t value) {
   return buf;
 }
 
-std::string formatV(const char *fmt, va_list args) {
-  va_list measure;
-  va_copy(measure, args);
-  int length = vsnprintf(NULL, 0, fmt, measure);
-  va_end(measure);
-  if (length <= 0) {
+std::string formatV(const char *fmt, va_list args, size_t maxLength) {
+  std::string out(maxLength + 1, '\0');
+  int length = vsnprintf(&out[0], maxLength + 1, fmt, args);
+  if (length < 0) {
     return "";
   }
-  std::string out((size_t)length, '\0');
-  vsnprintf(&out[0], (size_t)length + 1, fmt, args);
+  out.resize(length < (int)maxLength ? (size_t)length : maxLength);
   return out;
 }
 

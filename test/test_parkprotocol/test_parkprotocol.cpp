@@ -69,22 +69,31 @@ void test_json_bool(void) {
   TEST_ASSERT_EQUAL_STRING("false", jsonBool(false));
 }
 
-static std::string formatLine(const char *fmt, ...) {
+static std::string formatLine(size_t maxLength, const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  std::string line = formatV(fmt, args);
+  std::string line = formatV(fmt, args, maxLength);
   va_end(args);
   return line;
 }
 
 void test_format_v_formats_like_printf(void) {
-  TEST_ASSERT_EQUAL_STRING("ENTRY id=ZH1 free=4", formatLine("ENTRY id=%s free=%u", "ZH1", 4u).c_str());
-  TEST_ASSERT_EQUAL_STRING("", formatLine("%s", "").c_str());
+  TEST_ASSERT_EQUAL_STRING("ENTRY id=ZH1 free=4", formatLine(160, "ENTRY id=%s free=%u", "ZH1", 4u).c_str());
+  TEST_ASSERT_EQUAL_STRING("", formatLine(160, "%s", "").c_str());
 }
 
-void test_format_v_does_not_truncate_long_lines(void) {
-  std::string longText(500, 'x');
-  TEST_ASSERT_EQUAL_UINT32(503, formatLine("id=%s", longText.c_str()).size());
+// Kennzeichen und Zahlungsmittel kommen von aussen: ein riesiger Parameter darf das Protokoll
+// nicht beliebig aufblaehen.
+void test_format_v_cuts_at_max_length(void) {
+  std::string longText(5000, 'x');
+  std::string line = formatLine(160, "id=%s", longText.c_str());
+  TEST_ASSERT_EQUAL_UINT32(160, line.size());
+  TEST_ASSERT_EQUAL_STRING("id=xxx", line.substr(0, 6).c_str());
+}
+
+void test_format_v_keeps_a_line_that_fits_exactly(void) {
+  TEST_ASSERT_EQUAL_STRING("abcde", formatLine(5, "%s", "abcde").c_str());
+  TEST_ASSERT_EQUAL_STRING("abcde", formatLine(5, "%s", "abcdefgh").c_str());
 }
 
 void test_pseudonym_is_stable_and_hides_the_plate(void) {
@@ -134,7 +143,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_json_quote_escapes_and_wraps);
   RUN_TEST(test_json_bool);
   RUN_TEST(test_format_v_formats_like_printf);
-  RUN_TEST(test_format_v_does_not_truncate_long_lines);
+  RUN_TEST(test_format_v_cuts_at_max_length);
+  RUN_TEST(test_format_v_keeps_a_line_that_fits_exactly);
   RUN_TEST(test_pseudonym_is_stable_and_hides_the_plate);
   RUN_TEST(test_mask_replaces_id_value_in_log_line);
   RUN_TEST(test_mask_handles_id_at_end_empty_id_and_paid_field);

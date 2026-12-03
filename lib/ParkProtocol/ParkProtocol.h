@@ -2,6 +2,7 @@
 #define PARK_PROTOCOL_H
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string>
 
@@ -19,8 +20,9 @@ const char *jsonBool(bool value);
 // 42 -> "42"
 std::string toDecimal(uint32_t value);
 
-// Wie vsnprintf, aber in einen std::string beliebiger Laenge.
-std::string formatV(const char *fmt, va_list args);
+// Wie vsnprintf, liefert aber einen std::string. Das Ergebnis ist auf maxLength Zeichen begrenzt,
+// weil Protokollzeilen auch Eingaben von aussen enthalten (Kennzeichen, Zahlungsmittel).
+std::string formatV(const char *fmt, va_list args, size_t maxLength);
 
 // Liest den String-Wert zu "key" aus einem flachen JSON-Objekt; sonst fallback.
 std::string jsonGetString(const std::string &body, const std::string &key,
