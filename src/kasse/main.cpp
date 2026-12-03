@@ -8,6 +8,7 @@
 #include "LineBuffer.h"
 #include "ParkLogic.h"
 #include "ParkProtocol.h"
+#include "ServiceCalls.h"
 #include "config.h"
 #include "webjson.h"
 #include "pages.h"
@@ -30,18 +31,7 @@ static WebServer server(HTTP_PORT);
 static ParkingDb db(PARK_CAPACITY);
 static SimClock simClock(SIM_START_SECONDS, DEFAULT_TIME_SCALE);
 
-enum CallState { CALL_PENDING, CALL_APPROVED, CALL_REJECTED };
-
-struct ServiceCall {
-  uint32_t no;
-  bool outbound;
-  CallState state;
-  std::string ticket;
-  uint32_t createdMs;
-};
-
-static std::vector<ServiceCall> calls;
-static uint32_t nextCallNo = 1;
+static ServiceCalls serviceCalls(SERVICE_CALL_HISTORY);
 static EventLog eventLog(KASSE_LOG_LINES);
 static LineBuffer serialLine(SERIAL_LINE_MAX);
 static uint32_t lastTickMs = 0;
@@ -164,28 +154,11 @@ static void handleExit() {
                     jsonQuote(formatChf(d.dueRappen)) + "," + freeJson() + "}");
 }
 
-static ServiceCall *findCall(uint32_t no) {
-  for (size_t i = 0; i < calls.size(); i++) {
-    if (calls[i].no == no) {
-      return &calls[i];
-    }
-  }
-  return NULL;
-}
-
 static void handleCall() {
   if (!deviceAuthorized()) {
     return;
   }
-  ServiceCall call;
-  call.no = nextCallNo++;
-  call.outbound = server.arg("dir") == "out";
-  call.state = CALL_PENDING;
-  call.createdMs = millis();
-  calls.push_back(call);
-  if (calls.size() > 10) {
-    calls.erase(calls.begin());
-  }
+  ServiceCall call = serviceCalls.create(server.arg("dir") == "out", millis());
   logEvent("CALL no=%u dir=%s state=PENDING", (unsigned)call.no, call.outbound ? "out" : "in");
   sendJson(server, 200, "{\"result\":\"PENDING\",\"call\":" + toDecimal(call.no) + "}");
 }
@@ -194,13 +167,12 @@ static void handleCallStatus() {
   if (!deviceAuthorized()) {
     return;
   }
-  ServiceCall *call = findCall((uint32_t)server.arg("call").toInt());
+  ServiceCall *call = serviceCalls.find((uint32_t)server.arg("call").toInt());
   if (call == NULL) {
     sendJson(server, 404, "{\"state\":\"unknown\"}");
     return;
   }
-  const char *state = call->state == CALL_PENDING ? "pending" : call->state == CALL_APPROVED ? "approved" : "rejected";
-  sendJson(server, 200, "{\"state\":\"" + std::string(state) + "\",\"ticket\":" + jsonQuote(call->ticket) + "}");
+  sendJson(server, 200, "{\"state\":\"" + std::string(callStateName(call->state)) + "\",\"ticket\":" + jsonQuote(call->ticket) + "}");
 }
 
 // ---- Personal (US7, US8) ---------------------------------------------------
@@ -226,9 +198,10 @@ static void handleStaffState() {
   uint32_t now = simNow();
   std::string json = "{\"simTime\":" + jsonQuote(formatSimTime(now)) + ",\"scale\":" + toDecimal(simClock.scale()) + "," +
                      freeJson() + ",\"calls\":[";
+  const std::vector<ServiceCall> &calls = serviceCalls.all();
   for (size_t i = 0; i < calls.size(); i++) {
     const ServiceCall &c = calls[i];
-    const char *state = c.state == CALL_PENDING ? "pending" : c.state == CALL_APPROVED ? "approved" : "rejected";
+    const char *state = callStateName(c.state);
     json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(c.no) + ",\"outbound\":" + jsonBool(c.outbound) +
             ",\"state\":\"" + state + "\",\"waitSec\":" + toDecimal((millis() - c.createdMs) / MILLIS_PER_SECOND) + "}";
   }
@@ -254,7 +227,7 @@ static void handleStaffApprove() {
   if (!requireStaff()) {
     return;
   }
-  ServiceCall *call = findCall((uint32_t)server.arg("call").toInt());
+  ServiceCall *call = serviceCalls.find((uint32_t)server.arg("call").toInt());
   if (call == NULL || call->state != CALL_PENDING) {
     sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":\"Anfrage nicht gefunden oder bereits bearbeitet.\"}");
     return;
@@ -290,7 +263,7 @@ static void handleStaffReject() {
   if (!requireStaff()) {
     return;
   }
-  ServiceCall *call = findCall((uint32_t)server.arg("call").toInt());
+  ServiceCall *call = serviceCalls.find((uint32_t)server.arg("call").toInt());
   if (call != NULL && call->state == CALL_PENDING) {
     call->state = CALL_REJECTED;
     logEvent("CALL no=%u state=REJECTED", (unsigned)call->no);
@@ -358,8 +331,7 @@ static void handleCommand(char *line) {
   } else if (strcmp(cmd, "reset") == 0) {
     db.clear();
     eventLog.clear();  // die Datensaetze sind geloescht, also auch die Kennzeichen im Protokoll
-    calls.clear();
-    nextCallNo = 1;
+    serviceCalls.clear();
     logEvent("RESET records cleared");
   } else if (strcmp(cmd, "scale") == 0 && arg1 != NULL) {
     simClock.update(millis());

@@ -1,5 +1,6 @@
 #include <unity.h>
 #include "ParkLogic.h"
+#include "ServiceCalls.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -368,6 +369,57 @@ void test_clear_empties_database_and_restarts_numbering(void) {
   TEST_ASSERT_EQUAL_UINT32(1, db.records()[0].no);
 }
 
+// ---- Ruftaste-Anfragen (US7) ------------------------------------------------
+
+void test_service_calls_are_numbered_and_start_pending(void) {
+  ServiceCalls calls(10);
+  ServiceCall first = calls.create(false, 100);
+  ServiceCall second = calls.create(true, 200);
+  TEST_ASSERT_EQUAL_UINT32(1, first.no);
+  TEST_ASSERT_EQUAL_UINT32(2, second.no);
+  TEST_ASSERT_FALSE(first.outbound);
+  TEST_ASSERT_TRUE(second.outbound);
+  TEST_ASSERT_EQUAL_INT(CALL_PENDING, first.state);
+  TEST_ASSERT_EQUAL_UINT32(200, second.createdMs);
+}
+
+void test_service_calls_find_returns_the_stored_entry(void) {
+  ServiceCalls calls(10);
+  calls.create(false, 0);
+  ServiceCall *call = calls.find(1);
+  TEST_ASSERT_NOT_NULL(call);
+  call->state = CALL_APPROVED;
+  call->ticket = "TK0001";
+  TEST_ASSERT_EQUAL_INT(CALL_APPROVED, calls.all()[0].state);
+  TEST_ASSERT_EQUAL_STRING("TK0001", calls.all()[0].ticket.c_str());
+  TEST_ASSERT_NULL(calls.find(99));
+}
+
+void test_service_calls_drop_the_oldest_when_full(void) {
+  ServiceCalls calls(2);
+  calls.create(false, 0);
+  calls.create(false, 0);
+  calls.create(false, 0);
+  TEST_ASSERT_EQUAL_UINT32(2, calls.all().size());
+  TEST_ASSERT_NULL(calls.find(1));
+  TEST_ASSERT_NOT_NULL(calls.find(2));
+  TEST_ASSERT_NOT_NULL(calls.find(3));
+}
+
+void test_service_calls_clear_restarts_numbering(void) {
+  ServiceCalls calls(10);
+  calls.create(false, 0);
+  calls.clear();
+  TEST_ASSERT_EQUAL_UINT32(0, calls.all().size());
+  TEST_ASSERT_EQUAL_UINT32(1, calls.create(true, 0).no);
+}
+
+void test_call_state_names(void) {
+  TEST_ASSERT_EQUAL_STRING("pending", callStateName(CALL_PENDING));
+  TEST_ASSERT_EQUAL_STRING("approved", callStateName(CALL_APPROVED));
+  TEST_ASSERT_EQUAL_STRING("rejected", callStateName(CALL_REJECTED));
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_normalize_uppercases_and_strips_separators);
@@ -412,5 +464,10 @@ int main(int argc, char **argv) {
   RUN_TEST(test_purge_reports_removed_plates);
   RUN_TEST(test_purge_keeps_parked_vehicles);
   RUN_TEST(test_clear_empties_database_and_restarts_numbering);
+  RUN_TEST(test_service_calls_are_numbered_and_start_pending);
+  RUN_TEST(test_service_calls_find_returns_the_stored_entry);
+  RUN_TEST(test_service_calls_drop_the_oldest_when_full);
+  RUN_TEST(test_service_calls_clear_restarts_numbering);
+  RUN_TEST(test_call_state_names);
   return UNITY_END();
 }

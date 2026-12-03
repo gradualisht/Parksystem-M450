@@ -71,6 +71,8 @@ const uint32_t FREE_POLL_MS = 2000;
 const uint32_t KASSE_REQUEST_TIMEOUT_MS = 2000;
 const uint32_t CALL_POLL_MS = 1000;
 const uint32_t WIFI_RETRY_MS = 8000;
+// Kasse: so viele Ruftaste-Anfragen bleiben fuer das Personal sichtbar (US7).
+const size_t SERVICE_CALL_HISTORY = 10;
 // Kasse: Abstand, in dem abgelaufene Datensaetze geloescht werden (US8).
 const uint32_t PURGE_CHECK_MS = 1000;
 
