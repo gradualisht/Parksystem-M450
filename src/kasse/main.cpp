@@ -42,7 +42,7 @@ static uint32_t simNow() { return simClock.nowSeconds(); }
 static void logEvent(const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  std::string message = formatV(fmt, args, LOG_MESSAGE_MAX);
+  std::string message = formatV(fmt, args, KASSE_LOG_MESSAGE_MAX);
   va_end(args);
   std::string line = formatSimTime(simNow()) + " " + message;
   Serial.println(line.c_str());

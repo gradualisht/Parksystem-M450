@@ -60,7 +60,7 @@ Die Commits seit `f082a10` (siehe `git log main..refactoring`) haben jeweils gr�
 
 Die Dateien `main.cpp` selbst sind kaum kürzer (475 auf 457 und 491 auf 490 Zeilen). Der Gewinn liegt nicht in der Länge, sondern darin, dass Logik aus den Hardware-Dateien in getestete Bausteine gewandert ist.
 
-Eine kleine Abweichung vom alten Verhalten gibt es: Meldungen im Ereignisprotokoll wurden bisher bei 159 Zeichen (Kasse) und 199 Zeichen (Schranke) abgeschnitten, je ohne Zeitstempel. Jetzt gilt für beide `LOG_MESSAGE_MAX` mit 160 Zeichen. Die längste reguläre Zeile hat 108 Zeichen (berechnet für `RESULT` der Schranke mit Höchstwerten), im Betrieb ändert sich also nichts.
+Meldungen im Ereignisprotokoll bleiben wie bisher begrenzt: bei 159 Zeichen in der Kasse und 199 Zeichen in der Schranke, je ohne Zeitstempel (`KASSE_LOG_MESSAGE_MAX`, `SCHRANKE_LOG_MESSAGE_MAX` in `config.h`). Eine unabhängige Prüfung des Diffs hatte zuerst eine gemeinsame Grenze von 160 Zeichen beanstandet, weil eine überlange `id` über `/api/enter` der Schranke dann früher abgeschnitten worden wäre. Das ist behoben.
 
 ## Reflexion
 

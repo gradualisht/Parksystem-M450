@@ -29,7 +29,11 @@
 // Serielle Konsole (USB) und Ereignisprotokoll, auf beiden Picos gleich aufgebaut.
 const uint32_t SERIAL_BAUD = 115200;
 const size_t SERIAL_LINE_MAX = 63;       // laengste Kommandozeile in Zeichen
-const size_t LOG_MESSAGE_MAX = 160;      // laengste Meldung im Ereignisprotokoll (enthaelt Eingaben von aussen)
+// Laengste Meldung im Ereignisprotokoll (ohne Zeitstempel). Sie enthaelt Eingaben von aussen und
+// bleibt deshalb begrenzt. Die Werte entsprechen den frueheren Puffern von 160 und 200 Byte
+// einschliesslich Abschlusszeichen.
+const size_t KASSE_LOG_MESSAGE_MAX = 159;
+const size_t SCHRANKE_LOG_MESSAGE_MAX = 199;
 const size_t KASSE_LOG_LINES = 30;       // Zeilen im Ereignisprotokoll der Kasse
 const size_t SCHRANKE_LOG_LINES = 20;    // Zeilen im Ereignisprotokoll der Schranke
 

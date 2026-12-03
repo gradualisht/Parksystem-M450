@@ -72,7 +72,7 @@ static LineBuffer serialLine(SERIAL_LINE_MAX);
 static void logEvent(const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  std::string message = formatV(fmt, args, LOG_MESSAGE_MAX);
+  std::string message = formatV(fmt, args, SCHRANKE_LOG_MESSAGE_MAX);
   va_end(args);
   std::string line = "t=" + toDecimal(millis() / MILLIS_PER_SECOND) + "s " + message;
   Serial.println(line.c_str());
