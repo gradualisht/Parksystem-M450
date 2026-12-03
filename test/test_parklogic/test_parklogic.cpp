@@ -29,9 +29,6 @@ void test_invalid_plates(void) {
 }
 
 void test_ticket_code_is_not_a_plate(void) {
-  TEST_ASSERT_TRUE(isTicketCode("TK0001"));
-  TEST_ASSERT_FALSE(isTicketCode("TK001"));
-  TEST_ASSERT_FALSE(isTicketCode("ZH0001"));
   TEST_ASSERT_FALSE(isValidPlate("TK0001"));
 }
 

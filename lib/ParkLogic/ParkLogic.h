@@ -30,9 +30,6 @@ std::string normalizeId(const std::string &raw);
 // Schweizer Kennzeichen: Kantonskuerzel (26 Kantone) + 1 bis 6 Ziffern.
 bool isValidPlate(const std::string &id);
 
-// Manuelles Ticket bei Ruftaste (US7): "TK" + 4 Ziffern.
-bool isTicketCode(const std::string &id);
-
 // ---- Betraege und Zeitanzeige (US4) ---------------------------------------
 
 // Gebuehr in Rappen: jede angefangene Stufe zaehlt voll, 0 Sekunden kosten nichts.
@@ -75,16 +72,16 @@ class SimClock {
 // ---- Datenhaltung ---------------------------------------------------------
 
 struct ParkRecord {
-  uint32_t no;          // laufende Nummer (US3)
-  std::string id;       // Kennzeichen oder Ticketcode
-  bool isTicket;
-  uint32_t entrySec;    // Einfahrtszeit (US3)
-  uint32_t paidRappen;  // bisher bezahlt
-  bool hasPaid;
-  uint32_t paidAtSec;   // Zeitpunkt der letzten Zahlung
-  std::string method;   // "karte" oder "twint"
-  bool exited;
-  uint32_t exitSec;
+  uint32_t no = 0;          // laufende Nummer (US3)
+  std::string id;           // Kennzeichen oder Ticketcode
+  bool isTicket = false;
+  uint32_t entrySec = 0;    // Einfahrtszeit (US3)
+  uint32_t paidRappen = 0;  // bisher bezahlt
+  bool hasPaid = false;
+  uint32_t paidAtSec = 0;   // Zeitpunkt der letzten Zahlung
+  std::string method;       // "karte" oder "twint"
+  bool exited = false;
+  uint32_t exitSec = 0;
 };
 
 enum EntryResult { ENTRY_OK, ENTRY_FULL, ENTRY_INVALID, ENTRY_DUPLICATE };
@@ -96,19 +93,19 @@ const char *entryResultName(EntryResult result);
 const char *exitResultName(ExitResult result);
 
 struct Quote {
-  bool found;
-  uint32_t entrySec;
-  uint32_t durationSec;
-  uint32_t feeRappen;
-  uint32_t paidRappen;
-  uint32_t dueRappen;      // noch offener Betrag
-  bool payValid;           // Zahlung vorhanden und nicht aelter als PAID_VALID_SECONDS
-  uint32_t validLeftSec;   // Restdauer der Frist (0, wenn nicht gueltig)
+  bool found = false;
+  uint32_t entrySec = 0;
+  uint32_t durationSec = 0;
+  uint32_t feeRappen = 0;
+  uint32_t paidRappen = 0;
+  uint32_t dueRappen = 0;      // noch offener Betrag
+  bool payValid = false;       // Zahlung vorhanden und nicht aelter als PAID_VALID_SECONDS
+  uint32_t validLeftSec = 0;   // Restdauer der Frist (0, wenn nicht gueltig)
 };
 
 struct ExitDecision {
-  ExitResult result;
-  uint32_t dueRappen;
+  ExitResult result = EXIT_UNKNOWN;
+  uint32_t dueRappen = 0;
 };
 
 // Parkhaus-Datenbank im RAM: ein Datensatz pro Fahrzeug von der Einfahrt bis zur

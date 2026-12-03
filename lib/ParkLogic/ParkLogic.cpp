@@ -48,18 +48,6 @@ bool isValidPlate(const std::string &id) {
   return true;
 }
 
-bool isTicketCode(const std::string &id) {
-  if (id.size() != 6 || id[0] != 'T' || id[1] != 'K') {
-    return false;
-  }
-  for (size_t i = 2; i < id.size(); i++) {
-    if (!isDigitChar(id[i])) {
-      return false;
-    }
-  }
-  return true;
-}
-
 uint32_t calcFeeRappen(uint32_t durationSeconds) {
   uint32_t blocks = (durationSeconds + BLOCK_SECONDS - 1) / BLOCK_SECONDS;
   return blocks * BLOCK_RAPPEN;
@@ -200,11 +188,6 @@ void ParkingDb::addRecord(const std::string &id, bool isTicket, uint32_t nowSec)
   rec.id = id;
   rec.isTicket = isTicket;
   rec.entrySec = nowSec;
-  rec.paidRappen = 0;
-  rec.hasPaid = false;
-  rec.paidAtSec = 0;
-  rec.exited = false;
-  rec.exitSec = 0;
   records_.push_back(rec);
 }
 
@@ -224,15 +207,6 @@ EntryResult ParkingDb::issueTicket(uint32_t nowSec, std::string &codeOut) {
 
 Quote ParkingDb::quote(const std::string &id, uint32_t nowSec) const {
   Quote q;
-  q.found = false;
-  q.entrySec = 0;
-  q.durationSec = 0;
-  q.feeRappen = 0;
-  q.paidRappen = 0;
-  q.dueRappen = 0;
-  q.payValid = false;
-  q.validLeftSec = 0;
-
   int idx = findParked(id);
   if (idx < 0) {
     return q;
@@ -276,7 +250,6 @@ PayResult ParkingDb::pay(const std::string &id, const std::string &method, bool 
 
 ExitDecision ParkingDb::tryExit(const std::string &id, uint32_t nowSec) {
   ExitDecision d;
-  d.dueRappen = 0;
   int idx = findParked(id);
   if (idx < 0) {
     d.result = EXIT_UNKNOWN;
