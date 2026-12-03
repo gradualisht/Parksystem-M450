@@ -34,7 +34,7 @@ static SimClock simClock(SIM_START_SECONDS, DEFAULT_TIME_SCALE);
 static ServiceCalls serviceCalls(SERVICE_CALL_HISTORY);
 static EventLog eventLog(KASSE_LOG_LINES);
 static LineBuffer serialLine(SERIAL_LINE_MAX);
-static uint32_t lastTickMs = 0;
+static uint32_t lastPurgeMs = 0;
 
 static uint32_t simNow() { return simClock.nowSeconds(); }
 
@@ -67,15 +67,15 @@ static void handleState() {
 }
 
 static std::string quoteJson(const std::string &id) {
-  Quote q = db.quote(id, simNow());
-  if (!q.found) {
+  Quote quote = db.quote(id, simNow());
+  if (!quote.found) {
     return "{\"found\":false}";
   }
-  return "{\"found\":true,\"id\":" + jsonQuote(id) + ",\"entry\":" + jsonQuote(formatSimTime(q.entrySec)) +
-         ",\"duration\":" + jsonQuote(formatDuration(q.durationSec)) + ",\"tariff\":" + jsonQuote(tariffText()) +
-         ",\"fee\":" + jsonQuote(formatChf(q.feeRappen)) + ",\"paid\":" + jsonQuote(formatChf(q.paidRappen)) +
-         ",\"due\":" + jsonQuote(formatChf(q.dueRappen)) + ",\"payValid\":" + jsonBool(q.payValid) +
-         ",\"validLeftMin\":" + toDecimal(minutesRoundedUp(q.validLeftSec)) + "}";
+  return "{\"found\":true,\"id\":" + jsonQuote(id) + ",\"entry\":" + jsonQuote(formatSimTime(quote.entrySec)) +
+         ",\"duration\":" + jsonQuote(formatDuration(quote.durationSec)) + ",\"tariff\":" + jsonQuote(tariffText()) +
+         ",\"fee\":" + jsonQuote(formatChf(quote.feeRappen)) + ",\"paid\":" + jsonQuote(formatChf(quote.paidRappen)) +
+         ",\"due\":" + jsonQuote(formatChf(quote.dueRappen)) + ",\"payValid\":" + jsonBool(quote.payValid) +
+         ",\"validLeftMin\":" + toDecimal(minutesRoundedUp(quote.validLeftSec)) + "}";
 }
 
 static void handleQuote() { sendJson(server, 200, quoteJson(normalizeId(server.arg("id").c_str()))); }
@@ -83,8 +83,8 @@ static void handleQuote() { sendJson(server, 200, quoteJson(normalizeId(server.a
 static std::string payOutcome(const std::string &id, const std::string &method, bool decline,
                               std::string &message) {
   uint32_t paidNow = 0;
-  PayResult r = db.pay(id, method, decline, simNow(), paidNow);
-  switch (r) {
+  PayResult payResult = db.pay(id, method, decline, simNow(), paidNow);
+  switch (payResult) {
     case PAY_OK:
       message = "Zahlung von CHF " + formatChf(paidNow) + " erfolgreich. Die Ausfahrt ist " +
                 toDecimal(PAID_VALID_SECONDS / SECONDS_PER_MINUTE) + " Minuten gültig.";
@@ -135,8 +135,7 @@ static void handleEntry() {
     return;
   }
   std::string id = normalizeId(server.arg("id").c_str());
-  EntryResult r = db.enter(id, simNow());
-  const char *name = entryResultName(r);
+  const char *name = entryResultName(db.enter(id, simNow()));
   logEvent("ENTRY id=%s result=%s free=%u", id.c_str(), name, (unsigned)db.freeSpots());
   sendJson(server, 200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + "," + freeJson() + "}");
 }
@@ -146,12 +145,12 @@ static void handleExit() {
     return;
   }
   std::string id = normalizeId(server.arg("id").c_str());
-  ExitDecision d = db.tryExit(id, simNow());
-  const char *name = exitResultName(d.result);
-  logEvent("EXIT id=%s result=%s due=%s free=%u", id.c_str(), name, formatChf(d.dueRappen).c_str(),
+  ExitDecision decision = db.tryExit(id, simNow());
+  const char *name = exitResultName(decision.result);
+  logEvent("EXIT id=%s result=%s due=%s free=%u", id.c_str(), name, formatChf(decision.dueRappen).c_str(),
            (unsigned)db.freeSpots());
   sendJson(server, 200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + ",\"due\":" +
-                    jsonQuote(formatChf(d.dueRappen)) + "," + freeJson() + "}");
+                    jsonQuote(formatChf(decision.dueRappen)) + "," + freeJson() + "}");
 }
 
 static void handleCall() {
@@ -191,36 +190,83 @@ static void handleStaffPage() {
   }
 }
 
+static std::string callsJson() {
+  std::string json = "[";
+  const std::vector<ServiceCall> &calls = serviceCalls.all();
+  for (size_t i = 0; i < calls.size(); i++) {
+    const ServiceCall &call = calls[i];
+    json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(call.no) + ",\"outbound\":" + jsonBool(call.outbound) +
+            ",\"state\":\"" + callStateName(call.state) + "\",\"waitSec\":" +
+            toDecimal((millis() - call.createdMs) / MILLIS_PER_SECOND) + "}";
+  }
+  return json + "]";
+}
+
+static std::string recordsJson() {
+  std::string json = "[";
+  const std::vector<ParkRecord> &records = db.records();
+  for (size_t i = 0; i < records.size(); i++) {
+    const ParkRecord &record = records[i];
+    json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(record.no) + ",\"id\":" + jsonQuote(record.id) +
+            ",\"ticket\":" + jsonBool(record.isTicket) + ",\"entry\":" + jsonQuote(formatSimTime(record.entrySec)) +
+            ",\"exited\":" + jsonBool(record.exited) +
+            ",\"exit\":" + jsonQuote(record.exited ? formatSimTime(record.exitSec) : "") +
+            ",\"paid\":" + jsonQuote(record.hasPaid ? formatChf(record.paidRappen) : "") + "}";
+  }
+  return json + "]";
+}
+
+// Neueste Zeile zuerst.
+static std::string logJson() {
+  std::string json = "[";
+  const std::vector<std::string> &lines = eventLog.lines();
+  for (size_t i = 0; i < lines.size(); i++) {
+    json += std::string(i ? "," : "") + jsonQuote(lines[lines.size() - 1 - i]);
+  }
+  return json + "]";
+}
+
 static void handleStaffState() {
   if (!requireStaff()) {
     return;
   }
-  uint32_t now = simNow();
-  std::string json = "{\"simTime\":" + jsonQuote(formatSimTime(now)) + ",\"scale\":" + toDecimal(simClock.scale()) + "," +
-                     freeJson() + ",\"calls\":[";
-  const std::vector<ServiceCall> &calls = serviceCalls.all();
-  for (size_t i = 0; i < calls.size(); i++) {
-    const ServiceCall &c = calls[i];
-    const char *state = callStateName(c.state);
-    json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(c.no) + ",\"outbound\":" + jsonBool(c.outbound) +
-            ",\"state\":\"" + state + "\",\"waitSec\":" + toDecimal((millis() - c.createdMs) / MILLIS_PER_SECOND) + "}";
+  sendJson(server, 200, "{\"simTime\":" + jsonQuote(formatSimTime(simNow())) + ",\"scale\":" +
+                            toDecimal(simClock.scale()) + "," + freeJson() + ",\"calls\":" + callsJson() +
+                            ",\"records\":" + recordsJson() + ",\"log\":" + logJson() + "}");
+}
+
+static void sendStaffResult(bool ok, const std::string &message) {
+  sendJson(server, 200, std::string("{\"result\":\"") + (ok ? "OK" : "ERROR") + "\",\"message\":" + jsonQuote(message) + "}");
+}
+
+// Einfahrt ohne erkanntes Kennzeichen: manuelles Ticket mit Einfahrtszeit (US7).
+static void approveEntryCall(ServiceCall &call) {
+  std::string ticketCode;
+  if (db.issueTicket(simNow(), ticketCode) == ENTRY_FULL) {
+    sendStaffResult(false, "Parkhaus besetzt, kein Ticket möglich.");
+    return;
   }
-  json += "],\"records\":[";
-  const std::vector<ParkRecord> &records = db.records();
-  for (size_t i = 0; i < records.size(); i++) {
-    const ParkRecord &r = records[i];
-    json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(r.no) + ",\"id\":" + jsonQuote(r.id) +
-            ",\"ticket\":" + jsonBool(r.isTicket) + ",\"entry\":" + jsonQuote(formatSimTime(r.entrySec)) +
-            ",\"exited\":" + jsonBool(r.exited) + ",\"exit\":" + jsonQuote(r.exited ? formatSimTime(r.exitSec) : "") +
-            ",\"paid\":" + jsonQuote(r.hasPaid ? formatChf(r.paidRappen) : "") + "}";
+  call.state = CALL_APPROVED;
+  call.ticket = ticketCode;
+  logEvent("CALL no=%u dir=in state=APPROVED ticket=%s", (unsigned)call.no, ticketCode.c_str());
+  sendStaffResult(true, "Ticket " + ticketCode + " ausgegeben, Schranke öffnet.");
+}
+
+// Ausfahrt ohne erkanntes Kennzeichen: Freigabe nur mit gueltiger Zahlung (US6).
+static void approveExitCall(ServiceCall &call) {
+  std::string id = normalizeId(server.arg("id").c_str());
+  ExitDecision decision = db.tryExit(id, simNow());
+  if (decision.result == EXIT_UNKNOWN) {
+    sendStaffResult(false, "Fahrzeug nicht registriert.");
+    return;
   }
-  json += "],\"log\":[";
-  const std::vector<std::string> &logLines = eventLog.lines();
-  for (size_t i = 0; i < logLines.size(); i++) {
-    json += std::string(i ? "," : "") + jsonQuote(logLines[logLines.size() - 1 - i]);
+  if (decision.result != EXIT_OPEN) {
+    sendStaffResult(false, "Nicht freigegeben: Gebühr offen (CHF " + formatChf(decision.dueRappen) + ").");
+    return;
   }
-  json += "]}";
-  sendJson(server, 200, json);
+  call.state = CALL_APPROVED;
+  logEvent("CALL no=%u dir=out state=APPROVED id=%s", (unsigned)call.no, id.c_str());
+  sendStaffResult(true, "Ausfahrt freigegeben, Schranke öffnet.");
 }
 
 static void handleStaffApprove() {
@@ -229,34 +275,12 @@ static void handleStaffApprove() {
   }
   ServiceCall *call = serviceCalls.find((uint32_t)server.arg("call").toInt());
   if (call == NULL || call->state != CALL_PENDING) {
-    sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":\"Anfrage nicht gefunden oder bereits bearbeitet.\"}");
-    return;
+    sendStaffResult(false, "Anfrage nicht gefunden oder bereits bearbeitet.");
+  } else if (call->outbound) {
+    approveExitCall(*call);
+  } else {
+    approveEntryCall(*call);
   }
-  if (!call->outbound) {
-    // Einfahrt ohne erkanntes Kennzeichen: manuelles Ticket mit Einfahrtszeit (US7).
-    std::string code;
-    if (db.issueTicket(simNow(), code) == ENTRY_FULL) {
-      sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":\"Parkhaus besetzt, kein Ticket möglich.\"}");
-      return;
-    }
-    call->state = CALL_APPROVED;
-    call->ticket = code;
-    logEvent("CALL no=%u dir=in state=APPROVED ticket=%s", (unsigned)call->no, code.c_str());
-    sendJson(server, 200, "{\"result\":\"OK\",\"message\":\"Ticket " + code + " ausgegeben, Schranke öffnet.\"}");
-    return;
-  }
-  // Ausfahrt ohne erkanntes Kennzeichen: Freigabe nur mit gueltiger Zahlung (US6).
-  std::string id = normalizeId(server.arg("id").c_str());
-  ExitDecision d = db.tryExit(id, simNow());
-  if (d.result != EXIT_OPEN) {
-    std::string why = d.result == EXIT_UNKNOWN ? "Fahrzeug nicht registriert."
-                                               : "Nicht freigegeben: Gebühr offen (CHF " + formatChf(d.dueRappen) + ").";
-    sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":" + jsonQuote(why) + "}");
-    return;
-  }
-  call->state = CALL_APPROVED;
-  logEvent("CALL no=%u dir=out state=APPROVED id=%s", (unsigned)call->no, id.c_str());
-  sendJson(server, 200, "{\"result\":\"OK\",\"message\":\"Ausfahrt freigegeben, Schranke öffnet.\"}");
 }
 
 static void handleStaffReject() {
@@ -301,6 +325,43 @@ static void printStatus() {
   Serial.println(WiFi.softAPgetStationNum());
 }
 
+static void printRecordList() {
+  const std::vector<ParkRecord> &records = db.records();
+  for (size_t i = 0; i < records.size(); i++) {
+    const ParkRecord &record = records[i];
+    Serial.printf("RECORD no=%u id=%s entry=%s exited=%d paid=%s\n", (unsigned)record.no, record.id.c_str(),
+                  formatSimTime(record.entrySec).c_str(), record.exited ? 1 : 0, formatChf(record.paidRappen).c_str());
+  }
+  Serial.println("LIST_END");
+}
+
+static void printQuote(const char *plate) {
+  Serial.print("QUOTE ");
+  Serial.println(quoteJson(normalizeId(plate)).c_str());
+}
+
+static void payFromConsole(const char *plate, const char *method) {
+  std::string message;
+  std::string result = payOutcome(normalizeId(plate), method, false, message);
+  Serial.print("PAY_RESULT ");
+  Serial.print(result.c_str());
+  Serial.print(" ");
+  Serial.println(message.c_str());
+}
+
+static void resetAll() {
+  db.clear();
+  eventLog.clear();  // die Datensaetze sind geloescht, also auch die Kennzeichen im Protokoll
+  serviceCalls.clear();
+  logEvent("RESET records cleared");
+}
+
+static void setScaleFromConsole(const char *value) {
+  simClock.update(millis());
+  bool ok = simClock.setScale((uint32_t)atoi(value));
+  Serial.printf("SCALE %s value=%u\n", ok ? "OK" : "REJECTED", (unsigned)simClock.scale());
+}
+
 static void handleCommand(char *line) {
   char *cmd = strtok(line, " ");
   char *arg1 = strtok(NULL, " ");
@@ -311,32 +372,15 @@ static void handleCommand(char *line) {
   if (strcmp(cmd, "status") == 0) {
     printStatus();
   } else if (strcmp(cmd, "list") == 0) {
-    const std::vector<ParkRecord> &records = db.records();
-    for (size_t i = 0; i < records.size(); i++) {
-      const ParkRecord &r = records[i];
-      Serial.printf("RECORD no=%u id=%s entry=%s exited=%d paid=%s\n", (unsigned)r.no, r.id.c_str(),
-                    formatSimTime(r.entrySec).c_str(), r.exited ? 1 : 0, formatChf(r.paidRappen).c_str());
-    }
-    Serial.println("LIST_END");
+    printRecordList();
   } else if (strcmp(cmd, "quote") == 0 && arg1 != NULL) {
-    Serial.print("QUOTE ");
-    Serial.println(quoteJson(normalizeId(arg1)).c_str());
+    printQuote(arg1);
   } else if (strcmp(cmd, "pay") == 0 && arg1 != NULL) {
-    std::string message;
-    std::string result = payOutcome(normalizeId(arg1), arg2 != NULL ? arg2 : "karte", false, message);
-    Serial.print("PAY_RESULT ");
-    Serial.print(result.c_str());
-    Serial.print(" ");
-    Serial.println(message.c_str());
+    payFromConsole(arg1, arg2 != NULL ? arg2 : "karte");
   } else if (strcmp(cmd, "reset") == 0) {
-    db.clear();
-    eventLog.clear();  // die Datensaetze sind geloescht, also auch die Kennzeichen im Protokoll
-    serviceCalls.clear();
-    logEvent("RESET records cleared");
+    resetAll();
   } else if (strcmp(cmd, "scale") == 0 && arg1 != NULL) {
-    simClock.update(millis());
-    bool ok = simClock.setScale((uint32_t)atoi(arg1));
-    Serial.printf("SCALE %s value=%u\n", ok ? "OK" : "REJECTED", (unsigned)simClock.scale());
+    setScaleFromConsole(arg1);
   } else {
     Serial.println("UNKNOWN_COMMAND (status | list | quote <id> | pay <id> <karte|twint> | scale <n> | reset)");
   }
@@ -389,22 +433,25 @@ void setup() {
   Serial.printf("READY kasse capacity=%u scale=%u\n", (unsigned)PARK_CAPACITY, (unsigned)simClock.scale());
 }
 
+static void purgeExpiredRecordsIfDue() {
+  uint32_t nowMs = millis();
+  if (nowMs - lastPurgeMs < PURGE_CHECK_MS) {
+    return;
+  }
+  lastPurgeMs = nowMs;
+  std::vector<std::string> removedIds;
+  uint32_t removed = db.purge(simNow(), &removedIds);
+  for (size_t i = 0; i < removedIds.size(); i++) {
+    eventLog.anonymize(removedIds[i]);  // Kennzeichen auch aus dem Ereignisprotokoll entfernen (Befund F2)
+  }
+  if (removed > 0) {
+    logEvent("PURGE removed=%u retention=%uh", (unsigned)removed, (unsigned)(RETENTION_SECONDS / SECONDS_PER_HOUR));
+  }
+}
+
 void loop() {
   simClock.update(millis());
   server.handleClient();
   readSerial();
-
-  // Einmal pro Sekunde: Loeschfrist pruefen (US8).
-  uint32_t nowMs = millis();
-  if (nowMs - lastTickMs >= PURGE_CHECK_MS) {
-    lastTickMs = nowMs;
-    std::vector<std::string> removedIds;
-    uint32_t removed = db.purge(simNow(), &removedIds);
-    for (size_t i = 0; i < removedIds.size(); i++) {
-      eventLog.anonymize(removedIds[i]);  // Kennzeichen auch aus dem Ereignisprotokoll entfernen (Befund F2)
-    }
-    if (removed > 0) {
-      logEvent("PURGE removed=%u retention=%uh", (unsigned)removed, (unsigned)(RETENTION_SECONDS / SECONDS_PER_HOUR));
-    }
-  }
+  purgeExpiredRecordsIfDue();
 }
