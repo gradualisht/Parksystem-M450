@@ -9,11 +9,16 @@
 // Keine Arduino-Abhaengigkeit, damit sie ohne Board getestet werden kann.
 // Alle Zeiten sind (simulierte) Sekunden als uint32_t, siehe SimClock.
 
+const uint32_t MILLIS_PER_SECOND = 1000;
+const uint32_t SECONDS_PER_MINUTE = 60;
+const uint32_t SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
+const uint32_t SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
+
 // Tarif und Fristen (US4, US5, US6, US8). Texte und Anzeigen leiten sich von diesen Werten ab.
-const uint32_t BLOCK_SECONDS = 30UL * 60UL;             // Dauer einer Tarifstufe (US4)
-const uint32_t BLOCK_RAPPEN = 200;                      // Preis einer Tarifstufe
-const uint32_t PAID_VALID_SECONDS = 15UL * 60UL;        // so lange gilt eine Zahlung fuer die Ausfahrt (US5, US6)
-const uint32_t RETENTION_SECONDS = 24UL * 60UL * 60UL;  // so lange bleibt ein Datensatz nach der Ausfahrt (US8)
+const uint32_t BLOCK_SECONDS = 30 * SECONDS_PER_MINUTE;       // Dauer einer Tarifstufe (US4)
+const uint32_t BLOCK_RAPPEN = 200;                            // Preis einer Tarifstufe
+const uint32_t PAID_VALID_SECONDS = 15 * SECONDS_PER_MINUTE;  // so lange gilt eine Zahlung fuer die Ausfahrt (US5, US6)
+const uint32_t RETENTION_SECONDS = SECONDS_PER_DAY;           // so lange bleibt ein Datensatz nach der Ausfahrt (US8)
 
 // Grenzen von Kennzeichen, Ticketcodes und Zeitraffer.
 const size_t PLATE_MIN_LENGTH = 3;         // Kantonskuerzel plus mindestens eine Ziffer
@@ -43,6 +48,9 @@ std::string formatDuration(uint32_t seconds);
 
 // 29415 -> "T1 08:10:15" (Tag 1, Uhrzeit der Simulation)
 std::string formatSimTime(uint32_t seconds);
+
+// Sekunden in ganze Minuten, aufgerundet: 1 -> 1, 60 -> 1, 61 -> 2 (Restdauer der Zahlungsfrist).
+uint32_t minutesRoundedUp(uint32_t seconds);
 
 // Tarif als Anzeigetext, z. B. "CHF 2.00 pro angefangene 30 Minuten" (US4).
 std::string tariffText();

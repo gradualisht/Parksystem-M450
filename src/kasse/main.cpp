@@ -9,6 +9,7 @@
 #include "ParkLogic.h"
 #include "ParkProtocol.h"
 #include "config.h"
+#include "webjson.h"
 #include "pages.h"
 
 // Kassen-Pico (Pico 1): WLAN-Zugangspunkt, Weboberflaeche fuer Gebuehr und Bezahlung (US4, US5),
@@ -25,7 +26,7 @@
 //
 // Serielle Kommandos (USB, 115200): status | list | quote <id> | pay <id> <karte|twint> | scale <n> | reset
 
-static WebServer server(80);
+static WebServer server(HTTP_PORT);
 static ParkingDb db(PARK_CAPACITY);
 static SimClock simClock(SIM_START_SECONDS, DEFAULT_TIME_SCALE);
 
@@ -58,11 +59,6 @@ static void logEvent(const char *fmt, ...) {
   eventLog.add(line);
 }
 
-static void sendJson(int code, const std::string &body) {
-  server.sendHeader("Cache-Control", "no-store");
-  server.send(code, "application/json", String(body.c_str()));
-}
-
 static std::string freeJson() {
   return "\"free\":" + toDecimal(db.freeSpots()) + ",\"capacity\":" + toDecimal(db.capacity()) +
          ",\"occupied\":" + toDecimal(db.parkedCount());
@@ -75,9 +71,9 @@ static void handleIndex() { server.send(200, "text/html; charset=utf-8", String(
 static void handleStyle() { server.send(200, "text/css; charset=utf-8", String(STYLE_CSS)); }
 
 static void handleState() {
-  sendJson(200, "{" + freeJson() + ",\"simTime\":" + jsonQuote(formatSimTime(simNow())) +
+  sendJson(server, 200, "{" + freeJson() + ",\"simTime\":" + jsonQuote(formatSimTime(simNow())) +
                     ",\"scale\":" + toDecimal(simClock.scale()) + ",\"tariff\":" + jsonQuote(tariffText()) +
-                    ",\"validMinutes\":" + toDecimal(PAID_VALID_SECONDS / 60) + "}");
+                    ",\"validMinutes\":" + toDecimal(PAID_VALID_SECONDS / SECONDS_PER_MINUTE) + "}");
 }
 
 static std::string quoteJson(const std::string &id) {
@@ -89,10 +85,10 @@ static std::string quoteJson(const std::string &id) {
          ",\"duration\":" + jsonQuote(formatDuration(q.durationSec)) + ",\"tariff\":" + jsonQuote(tariffText()) +
          ",\"fee\":" + jsonQuote(formatChf(q.feeRappen)) + ",\"paid\":" + jsonQuote(formatChf(q.paidRappen)) +
          ",\"due\":" + jsonQuote(formatChf(q.dueRappen)) + ",\"payValid\":" + jsonBool(q.payValid) +
-         ",\"validLeftMin\":" + toDecimal((q.validLeftSec + 59) / 60) + "}";
+         ",\"validLeftMin\":" + toDecimal(minutesRoundedUp(q.validLeftSec)) + "}";
 }
 
-static void handleQuote() { sendJson(200, quoteJson(normalizeId(server.arg("id").c_str()))); }
+static void handleQuote() { sendJson(server, 200, quoteJson(normalizeId(server.arg("id").c_str()))); }
 
 static std::string payOutcome(const std::string &id, const std::string &method, bool decline,
                               std::string &message) {
@@ -101,7 +97,7 @@ static std::string payOutcome(const std::string &id, const std::string &method, 
   switch (r) {
     case PAY_OK:
       message = "Zahlung von CHF " + formatChf(paidNow) + " erfolgreich. Die Ausfahrt ist " +
-                toDecimal(PAID_VALID_SECONDS / 60) + " Minuten gültig.";
+                toDecimal(PAID_VALID_SECONDS / SECONDS_PER_MINUTE) + " Minuten gültig.";
       logEvent("PAY id=%s method=%s amount=%s result=OK", id.c_str(), method.c_str(),
                formatChf(paidNow).c_str());
       return "OK";
@@ -127,7 +123,7 @@ static void handlePay() {
   std::string method = server.arg("method").c_str();
   std::string message;
   std::string result = payOutcome(id, method, server.arg("decline") == "1", message);
-  sendJson(200, "{\"result\":" + jsonQuote(result) + ",\"message\":" + jsonQuote(message) + "}");
+  sendJson(server, 200, "{\"result\":" + jsonQuote(result) + ",\"message\":" + jsonQuote(message) + "}");
 }
 
 // ---- Geraete-Schnittstelle fuer den Schranken-Pico -------------------------
@@ -138,11 +134,11 @@ static bool deviceAuthorized() {
     return true;
   }
   logEvent("DEVICE_AUTH denied uri=%s", server.uri().c_str());
-  sendJson(401, "{\"result\":\"UNAUTHORIZED\"}");
+  sendJson(server, 401, "{\"result\":\"UNAUTHORIZED\"}");
   return false;
 }
 
-static void handleFree() { sendJson(200, "{" + freeJson() + "}"); }
+static void handleFree() { sendJson(server, 200, "{" + freeJson() + "}"); }
 
 static void handleEntry() {
   if (!deviceAuthorized()) {
@@ -152,7 +148,7 @@ static void handleEntry() {
   EntryResult r = db.enter(id, simNow());
   const char *name = entryResultName(r);
   logEvent("ENTRY id=%s result=%s free=%u", id.c_str(), name, (unsigned)db.freeSpots());
-  sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + "," + freeJson() + "}");
+  sendJson(server, 200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + "," + freeJson() + "}");
 }
 
 static void handleExit() {
@@ -164,7 +160,7 @@ static void handleExit() {
   const char *name = exitResultName(d.result);
   logEvent("EXIT id=%s result=%s due=%s free=%u", id.c_str(), name, formatChf(d.dueRappen).c_str(),
            (unsigned)db.freeSpots());
-  sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + ",\"due\":" +
+  sendJson(server, 200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + ",\"due\":" +
                     jsonQuote(formatChf(d.dueRappen)) + "," + freeJson() + "}");
 }
 
@@ -191,7 +187,7 @@ static void handleCall() {
     calls.erase(calls.begin());
   }
   logEvent("CALL no=%u dir=%s state=PENDING", (unsigned)call.no, call.outbound ? "out" : "in");
-  sendJson(200, "{\"result\":\"PENDING\",\"call\":" + toDecimal(call.no) + "}");
+  sendJson(server, 200, "{\"result\":\"PENDING\",\"call\":" + toDecimal(call.no) + "}");
 }
 
 static void handleCallStatus() {
@@ -200,11 +196,11 @@ static void handleCallStatus() {
   }
   ServiceCall *call = findCall((uint32_t)server.arg("call").toInt());
   if (call == NULL) {
-    sendJson(404, "{\"state\":\"unknown\"}");
+    sendJson(server, 404, "{\"state\":\"unknown\"}");
     return;
   }
   const char *state = call->state == CALL_PENDING ? "pending" : call->state == CALL_APPROVED ? "approved" : "rejected";
-  sendJson(200, "{\"state\":\"" + std::string(state) + "\",\"ticket\":" + jsonQuote(call->ticket) + "}");
+  sendJson(server, 200, "{\"state\":\"" + std::string(state) + "\",\"ticket\":" + jsonQuote(call->ticket) + "}");
 }
 
 // ---- Personal (US7, US8) ---------------------------------------------------
@@ -234,7 +230,7 @@ static void handleStaffState() {
     const ServiceCall &c = calls[i];
     const char *state = c.state == CALL_PENDING ? "pending" : c.state == CALL_APPROVED ? "approved" : "rejected";
     json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(c.no) + ",\"outbound\":" + jsonBool(c.outbound) +
-            ",\"state\":\"" + state + "\",\"waitSec\":" + toDecimal((millis() - c.createdMs) / 1000) + "}";
+            ",\"state\":\"" + state + "\",\"waitSec\":" + toDecimal((millis() - c.createdMs) / MILLIS_PER_SECOND) + "}";
   }
   json += "],\"records\":[";
   const std::vector<ParkRecord> &records = db.records();
@@ -251,7 +247,7 @@ static void handleStaffState() {
     json += std::string(i ? "," : "") + jsonQuote(logLines[logLines.size() - 1 - i]);
   }
   json += "]}";
-  sendJson(200, json);
+  sendJson(server, 200, json);
 }
 
 static void handleStaffApprove() {
@@ -260,20 +256,20 @@ static void handleStaffApprove() {
   }
   ServiceCall *call = findCall((uint32_t)server.arg("call").toInt());
   if (call == NULL || call->state != CALL_PENDING) {
-    sendJson(200, "{\"result\":\"ERROR\",\"message\":\"Anfrage nicht gefunden oder bereits bearbeitet.\"}");
+    sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":\"Anfrage nicht gefunden oder bereits bearbeitet.\"}");
     return;
   }
   if (!call->outbound) {
     // Einfahrt ohne erkanntes Kennzeichen: manuelles Ticket mit Einfahrtszeit (US7).
     std::string code;
     if (db.issueTicket(simNow(), code) == ENTRY_FULL) {
-      sendJson(200, "{\"result\":\"ERROR\",\"message\":\"Parkhaus besetzt, kein Ticket möglich.\"}");
+      sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":\"Parkhaus besetzt, kein Ticket möglich.\"}");
       return;
     }
     call->state = CALL_APPROVED;
     call->ticket = code;
     logEvent("CALL no=%u dir=in state=APPROVED ticket=%s", (unsigned)call->no, code.c_str());
-    sendJson(200, "{\"result\":\"OK\",\"message\":\"Ticket " + code + " ausgegeben, Schranke öffnet.\"}");
+    sendJson(server, 200, "{\"result\":\"OK\",\"message\":\"Ticket " + code + " ausgegeben, Schranke öffnet.\"}");
     return;
   }
   // Ausfahrt ohne erkanntes Kennzeichen: Freigabe nur mit gueltiger Zahlung (US6).
@@ -282,12 +278,12 @@ static void handleStaffApprove() {
   if (d.result != EXIT_OPEN) {
     std::string why = d.result == EXIT_UNKNOWN ? "Fahrzeug nicht registriert."
                                                : "Nicht freigegeben: Gebühr offen (CHF " + formatChf(d.dueRappen) + ").";
-    sendJson(200, "{\"result\":\"ERROR\",\"message\":" + jsonQuote(why) + "}");
+    sendJson(server, 200, "{\"result\":\"ERROR\",\"message\":" + jsonQuote(why) + "}");
     return;
   }
   call->state = CALL_APPROVED;
   logEvent("CALL no=%u dir=out state=APPROVED id=%s", (unsigned)call->no, id.c_str());
-  sendJson(200, "{\"result\":\"OK\",\"message\":\"Ausfahrt freigegeben, Schranke öffnet.\"}");
+  sendJson(server, 200, "{\"result\":\"OK\",\"message\":\"Ausfahrt freigegeben, Schranke öffnet.\"}");
 }
 
 static void handleStaffReject() {
@@ -299,7 +295,7 @@ static void handleStaffReject() {
     call->state = CALL_REJECTED;
     logEvent("CALL no=%u state=REJECTED", (unsigned)call->no);
   }
-  sendJson(200, "{\"result\":\"OK\"}");
+  sendJson(server, 200, "{\"result\":\"OK\"}");
 }
 
 static void handleStaffScale() {
@@ -312,7 +308,7 @@ static void handleStaffScale() {
   if (ok) {
     logEvent("SCALE value=%u", (unsigned)value);
   }
-  sendJson(200, std::string("{\"result\":\"") + (ok ? "OK" : "ERROR") + "\",\"scale\":" + toDecimal(simClock.scale()) + "}");
+  sendJson(server, 200, std::string("{\"result\":\"") + (ok ? "OK" : "ERROR") + "\",\"scale\":" + toDecimal(simClock.scale()) + "}");
 }
 
 // ---- Serielle Kommandos ----------------------------------------------------
@@ -428,7 +424,7 @@ void loop() {
 
   // Einmal pro Sekunde: Loeschfrist pruefen (US8).
   uint32_t nowMs = millis();
-  if (nowMs - lastTickMs >= 1000) {
+  if (nowMs - lastTickMs >= PURGE_CHECK_MS) {
     lastTickMs = nowMs;
     std::vector<std::string> removedIds;
     uint32_t removed = db.purge(simNow(), &removedIds);
@@ -436,7 +432,7 @@ void loop() {
       eventLog.anonymize(removedIds[i]);  // Kennzeichen auch aus dem Ereignisprotokoll entfernen (Befund F2)
     }
     if (removed > 0) {
-      logEvent("PURGE removed=%u retention=%uh", (unsigned)removed, (unsigned)(RETENTION_SECONDS / 3600));
+      logEvent("PURGE removed=%u retention=%uh", (unsigned)removed, (unsigned)(RETENTION_SECONDS / SECONDS_PER_HOUR));
     }
   }
 }

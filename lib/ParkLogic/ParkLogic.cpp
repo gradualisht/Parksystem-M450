@@ -61,22 +61,25 @@ std::string formatChf(uint32_t rappen) {
 
 std::string formatDuration(uint32_t seconds) {
   char buf[24];
-  snprintf(buf, sizeof(buf), "%02u:%02u:%02u", (unsigned)(seconds / 3600),
-           (unsigned)((seconds / 60) % 60), (unsigned)(seconds % 60));
+  snprintf(buf, sizeof(buf), "%02u:%02u:%02u", (unsigned)(seconds / SECONDS_PER_HOUR),
+           (unsigned)((seconds / SECONDS_PER_MINUTE) % 60), (unsigned)(seconds % SECONDS_PER_MINUTE));
   return buf;
 }
 
 std::string formatSimTime(uint32_t seconds) {
-  uint32_t day = seconds / 86400UL + 1;
-  uint32_t rest = seconds % 86400UL;
+  uint32_t day = seconds / SECONDS_PER_DAY + 1;
+  uint32_t rest = seconds % SECONDS_PER_DAY;
   char buf[32];
-  snprintf(buf, sizeof(buf), "T%u %02u:%02u:%02u", (unsigned)day, (unsigned)(rest / 3600),
-           (unsigned)((rest / 60) % 60), (unsigned)(rest % 60));
+  snprintf(buf, sizeof(buf), "T%u %02u:%02u:%02u", (unsigned)day, (unsigned)(rest / SECONDS_PER_HOUR),
+           (unsigned)((rest / SECONDS_PER_MINUTE) % 60), (unsigned)(rest % SECONDS_PER_MINUTE));
   return buf;
 }
 
+uint32_t minutesRoundedUp(uint32_t seconds) { return (seconds + SECONDS_PER_MINUTE - 1) / SECONDS_PER_MINUTE; }
+
 std::string tariffText() {
-  return "CHF " + formatChf(BLOCK_RAPPEN) + " pro angefangene " + std::to_string(BLOCK_SECONDS / 60) + " Minuten";
+  return "CHF " + formatChf(BLOCK_RAPPEN) + " pro angefangene " + std::to_string(BLOCK_SECONDS / SECONDS_PER_MINUTE) +
+         " Minuten";
 }
 
 const char *entryResultName(EntryResult result) {
@@ -110,7 +113,7 @@ const char *exitResultName(ExitResult result) {
 // ---- SimClock -------------------------------------------------------------
 
 SimClock::SimClock(uint32_t startSeconds, uint32_t scale)
-    : simMillis_((uint64_t)startSeconds * 1000ULL),
+    : simMillis_((uint64_t)startSeconds * MILLIS_PER_SECOND),
       lastRealMillis_(0),
       scale_(scale),
       started_(false) {}
@@ -126,7 +129,7 @@ void SimClock::update(uint32_t realMillis) {
   lastRealMillis_ = realMillis;
 }
 
-uint32_t SimClock::nowSeconds() const { return (uint32_t)(simMillis_ / 1000ULL); }
+uint32_t SimClock::nowSeconds() const { return (uint32_t)(simMillis_ / MILLIS_PER_SECOND); }
 
 uint32_t SimClock::scale() const { return scale_; }
 

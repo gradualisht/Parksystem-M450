@@ -38,6 +38,14 @@ void test_tariff_text_is_derived_from_the_constants(void) {
   TEST_ASSERT_EQUAL_STRING("CHF 2.00 pro angefangene 30 Minuten", tariffText().c_str());
 }
 
+void test_minutes_rounded_up(void) {
+  TEST_ASSERT_EQUAL_UINT32(0, minutesRoundedUp(0));
+  TEST_ASSERT_EQUAL_UINT32(1, minutesRoundedUp(1));
+  TEST_ASSERT_EQUAL_UINT32(1, minutesRoundedUp(60));
+  TEST_ASSERT_EQUAL_UINT32(2, minutesRoundedUp(61));
+  TEST_ASSERT_EQUAL_UINT32(15, minutesRoundedUp(PAID_VALID_SECONDS));
+}
+
 void test_entry_result_names(void) {
   TEST_ASSERT_EQUAL_STRING("OK", entryResultName(ENTRY_OK));
   TEST_ASSERT_EQUAL_STRING("FULL", entryResultName(ENTRY_FULL));
@@ -367,6 +375,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_invalid_plates);
   RUN_TEST(test_ticket_code_is_not_a_plate);
   RUN_TEST(test_tariff_text_is_derived_from_the_constants);
+  RUN_TEST(test_minutes_rounded_up);
   RUN_TEST(test_entry_result_names);
   RUN_TEST(test_exit_result_names);
   RUN_TEST(test_fee_zero_seconds_is_free);

@@ -11,6 +11,7 @@
 #include "ParkLogic.h"
 #include "ParkProtocol.h"
 #include "config.h"
+#include "webjson.h"
 #include "pages.h"
 
 // Schranken-Pico (Pico 2): steuert die Einfahrts- und die Ausfahrtsschranke (zwei SG90),
@@ -22,7 +23,7 @@
 // Bedienung: Weboberflaeche http://192.168.4.100/ oder serielle Kommandos (USB, 115200):
 //   enter <id> | exit <id> | call in|out | servo in|out open|close | status
 
-static WebServer server(80);
+static WebServer server(HTTP_PORT);
 static Servo entryServo;
 static Servo exitServo;
 
@@ -38,9 +39,9 @@ struct Barrier {
   uint32_t lastStepMs;
 };
 
-static Barrier entryGate = {"einfahrt", &entryServo, PIN_SERVO_EINFAHRT, false, 0, "Bereit.",
+static Barrier entryGate = {"einfahrt", &entryServo, PIN_SERVO_ENTRY, false, 0, "Bereit.",
                             SERVO_ANGLE_CLOSED, SERVO_ANGLE_CLOSED, 0};
-static Barrier exitGate = {"ausfahrt", &exitServo, PIN_SERVO_AUSFAHRT, false, 0, "Bereit.",
+static Barrier exitGate = {"ausfahrt", &exitServo, PIN_SERVO_EXIT, false, 0, "Bereit.",
                            SERVO_ANGLE_CLOSED, SERVO_ANGLE_CLOSED, 0};
 
 struct Outcome {
@@ -72,7 +73,7 @@ static void logEvent(const char *fmt, ...) {
   va_start(args, fmt);
   std::string message = formatV(fmt, args);
   va_end(args);
-  std::string line = "t=" + toDecimal(millis() / 1000) + "s " + message;
+  std::string line = "t=" + toDecimal(millis() / MILLIS_PER_SECOND) + "s " + message;
   Serial.println(line.c_str());
   eventLog.add(line);
 }
@@ -121,7 +122,7 @@ static void barrierUpdate(Barrier &b) {
 // Die Servos bleiben danach angehaengt: Servo::detach() des Cores wartet unbegrenzt auf den
 // PIO-Zustand "halt" und kann die Hauptschleife blockieren.
 static void barrierInit(Barrier &b) {
-  b.servo->attach(b.pin, 500, 2400);
+  b.servo->attach(b.pin, SERVO_PULSE_MIN_US, SERVO_PULSE_MAX_US);
   b.servo->write(SERVO_ANGLE_CLOSED);
   delay(SERVO_INIT_MS);
 }
@@ -133,7 +134,7 @@ static int kasseRequest(bool post, const std::string &path, std::string &out) {
   HTTPClient http;
   rp2040.wdt_reset();  // Verbindungsaufbau (bis 5 s) und Antwort (2 s) bleiben unter dem Watchdog
   http.setReuse(false);
-  http.setTimeout(2000);
+  http.setTimeout(KASSE_REQUEST_TIMEOUT_MS);
   std::string url = std::string(KASSE_BASE_URL) + path + (path.find('?') == std::string::npos ? "?" : "&") +
                     "token=" + DEVICE_TOKEN;
   if (!http.begin(String(url.c_str()))) {
@@ -232,7 +233,7 @@ static Outcome processExit(const std::string &raw) {
   } else if (o.result == "UNPAID") {
     o.message = "Bitte zuerst an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else if (o.result == "EXPIRED") {
-    o.message = "Die Zahlung ist älter als " + toDecimal(PAID_VALID_SECONDS / 60) +
+    o.message = "Die Zahlung ist älter als " + toDecimal(PAID_VALID_SECONDS / SECONDS_PER_MINUTE) +
                   " Minuten. Bitte an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else {
     o.message = "Fahrzeug nicht registriert. Bitte die Ruftaste drücken.";
@@ -278,7 +279,7 @@ static void doCall(bool outbound) {
 
 // Fragt bei offener Ruftaste-Anfrage den Stand ab (US7).
 static void pollCall() {
-  if (!callActive || millis() - lastCallPollMs < 1000) {
+  if (!callActive || millis() - lastCallPollMs < CALL_POLL_MS) {
     return;
   }
   lastCallPollMs = millis();
@@ -316,11 +317,6 @@ static void pollCall() {
 
 // ---- Weboberflaeche --------------------------------------------------------
 
-static void sendJson(int code, const std::string &body) {
-  server.sendHeader("Cache-Control", "no-store");
-  server.send(code, "application/json", String(body.c_str()));
-}
-
 static std::string gateJson(const Barrier &b) {
   return std::string("{\"open\":") + jsonBool(b.isOpen) + ",\"text\":" + jsonQuote(b.text) + "}";
 }
@@ -336,22 +332,22 @@ static void handleStatus() {
     json += std::string(i ? "," : "") + jsonQuote(maskIdInLogLine(logLines[logLines.size() - 1 - i]));
   }
   json += "]}";
-  sendJson(200, json);
+  sendJson(server, 200, json);
 }
 
 static void handleEnter() {
   doEntry(server.arg("id").c_str());
-  sendJson(200, "{\"result\":\"DONE\"}");
+  sendJson(server, 200, "{\"result\":\"DONE\"}");
 }
 
 static void handleExitRequest() {
   doExit(server.arg("id").c_str());
-  sendJson(200, "{\"result\":\"DONE\"}");
+  sendJson(server, 200, "{\"result\":\"DONE\"}");
 }
 
 static void handleCallRequest() {
   doCall(server.arg("dir") == "out");
-  sendJson(200, "{\"result\":\"DONE\"}");
+  sendJson(server, 200, "{\"result\":\"DONE\"}");
 }
 
 // ---- Serielle Kommandos ----------------------------------------------------
@@ -360,7 +356,7 @@ static void printStatus() {
   Serial.printf("STATUS wifi=%d kasse=%d free=%d capacity=%d entry=%s exit=%s call=%d ip=%s up=%u\n",
                 WiFi.status() == WL_CONNECTED ? 1 : 0, kasseOnline ? 1 : 0, lastFree, lastCapacity,
                 entryGate.isOpen ? "open" : "closed", exitGate.isOpen ? "open" : "closed", callActive ? 1 : 0,
-                WiFi.localIP().toString().c_str(), (unsigned)(millis() / 1000));
+                WiFi.localIP().toString().c_str(), (unsigned)(millis() / MILLIS_PER_SECOND));
 }
 
 static void handleCommand(char *line) {
@@ -427,7 +423,7 @@ static void keepWifi() {
     kasseOnline = false;
   }
   wifiWasUp = up;
-  if (!up && millis() - lastWifiTryMs >= 8000) {
+  if (!up && millis() - lastWifiTryMs >= WIFI_RETRY_MS) {
     lastWifiTryMs = millis();
     WiFi.disconnect();
     WiFi.beginNoBlock(WIFI_SSID, WIFI_PASSWORD);
@@ -454,7 +450,7 @@ void setup() {
 
   rp2040.wdt_begin(WATCHDOG_MS);  // haengt die Hauptschleife, startet die Schranke selbst neu
 
-  Serial.printf("READY schranke einfahrt=GP%u ausfahrt=GP%u\n", (unsigned)PIN_SERVO_EINFAHRT, (unsigned)PIN_SERVO_AUSFAHRT);
+  Serial.printf("READY schranke einfahrt=GP%u ausfahrt=GP%u\n", (unsigned)PIN_SERVO_ENTRY, (unsigned)PIN_SERVO_EXIT);
 }
 
 void loop() {
