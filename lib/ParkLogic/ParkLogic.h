@@ -9,11 +9,18 @@
 // Keine Arduino-Abhaengigkeit, damit sie ohne Board getestet werden kann.
 // Alle Zeiten sind (simulierte) Sekunden als uint32_t, siehe SimClock.
 
-// Tarif und Fristen (US4, US5, US6, US8).
-const uint32_t BLOCK_SECONDS = 30UL * 60UL;           // CHF pro angefangene 30 Minuten (US4)
-const uint32_t BLOCK_RAPPEN = 200;                    // 2.00 CHF pro Stufe
-const uint32_t PAID_VALID_SECONDS = 15UL * 60UL;      // Zahlung gilt 15 Minuten fuer die Ausfahrt (US5, US6)
-const uint32_t RETENTION_SECONDS = 24UL * 60UL * 60UL;  // Kennzeichen max. 24 h nach Ausfahrt (US8)
+// Tarif und Fristen (US4, US5, US6, US8). Texte und Anzeigen leiten sich von diesen Werten ab.
+const uint32_t BLOCK_SECONDS = 30UL * 60UL;             // Dauer einer Tarifstufe (US4)
+const uint32_t BLOCK_RAPPEN = 200;                      // Preis einer Tarifstufe
+const uint32_t PAID_VALID_SECONDS = 15UL * 60UL;        // so lange gilt eine Zahlung fuer die Ausfahrt (US5, US6)
+const uint32_t RETENTION_SECONDS = 24UL * 60UL * 60UL;  // so lange bleibt ein Datensatz nach der Ausfahrt (US8)
+
+// Grenzen von Kennzeichen, Ticketcodes und Zeitraffer.
+const size_t PLATE_MIN_LENGTH = 3;         // Kantonskuerzel plus mindestens eine Ziffer
+const size_t PLATE_MAX_LENGTH = 8;         // Kantonskuerzel plus hoechstens sechs Ziffern
+const uint32_t MAX_TICKET_NUMBER = 9999;   // Ticketcodes TK0001 bis TK9999, danach wieder von vorn
+const uint32_t MIN_TIME_SCALE = 1;
+const uint32_t MAX_TIME_SCALE = 3600;
 
 // ---- Kennzeichen und Ticketcodes (US1, US7) -------------------------------
 
@@ -52,7 +59,7 @@ class SimClock {
   void update(uint32_t realMillis);
   uint32_t nowSeconds() const;
   uint32_t scale() const;
-  // Faktor 1..3600; gilt ab dem letzten update(). Ausserhalb des Bereichs: false.
+  // Gilt ab dem letzten update(). Ausserhalb von MIN_TIME_SCALE bis MAX_TIME_SCALE: false.
   bool setScale(uint32_t scale);
 
  private:
@@ -88,7 +95,7 @@ struct Quote {
   uint32_t feeRappen;
   uint32_t paidRappen;
   uint32_t dueRappen;      // noch offener Betrag
-  bool payValid;           // Zahlung vorhanden und nicht aelter als 15 Minuten
+  bool payValid;           // Zahlung vorhanden und nicht aelter als PAID_VALID_SECONDS
   uint32_t validLeftSec;   // Restdauer der Frist (0, wenn nicht gueltig)
 };
 
@@ -123,7 +130,7 @@ class ParkingDb {
   // Ausfahrt pruefen und bei Freigabe vollziehen (US6): nur mit gueltiger Zahlung.
   ExitDecision tryExit(const std::string &id, uint32_t nowSec);
 
-  // Loescht Datensaetze, deren Ausfahrt mehr als 24 h zurueckliegt (US8). Liefert die Anzahl.
+  // Loescht Datensaetze, deren Ausfahrt RETENTION_SECONDS zurueckliegt (US8). Liefert die Anzahl.
   // Mit removedIds erhaelt der Aufrufer die geloeschten Kennzeichen, um sie auch aus Protokollen zu entfernen.
   uint32_t purge(uint32_t nowSec, std::vector<std::string> *removedIds = NULL);
 

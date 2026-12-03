@@ -24,7 +24,7 @@ std::string normalizeId(const std::string &raw) {
 }
 
 bool isValidPlate(const std::string &id) {
-  if (id.size() < 3 || id.size() > 8) {
+  if (id.size() < PLATE_MIN_LENGTH || id.size() > PLATE_MAX_LENGTH) {
     return false;
   }
   if (!isUpper(id[0]) || !isUpper(id[1])) {
@@ -111,7 +111,7 @@ uint32_t SimClock::nowSeconds() const { return (uint32_t)(simMillis_ / 1000ULL);
 uint32_t SimClock::scale() const { return scale_; }
 
 bool SimClock::setScale(uint32_t scale) {
-  if (scale < 1 || scale > 3600) {
+  if (scale < MIN_TIME_SCALE || scale > MAX_TIME_SCALE) {
     return false;
   }
   scale_ = scale;
@@ -183,7 +183,7 @@ EntryResult ParkingDb::issueTicket(uint32_t nowSec, std::string &codeOut) {
   char code[8];
   do {
     snprintf(code, sizeof(code), "TK%04u", (unsigned)nextTicket_);
-    nextTicket_ = nextTicket_ >= 9999 ? 1 : nextTicket_ + 1;
+    nextTicket_ = nextTicket_ >= MAX_TICKET_NUMBER ? 1 : nextTicket_ + 1;
   } while (findParked(code) >= 0);
   codeOut = code;
   addRecord(codeOut, true, nowSec);  // Kapazitaet ist geprueft, Ticketcode ist kein Kennzeichen
