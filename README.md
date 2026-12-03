@@ -96,7 +96,7 @@ Die Ports findest du mit `ls /dev/cu.usbmodem*`. Beim allerersten Flashen eines 
 
 ## Tests
 
-- `pio test -e native`: 51 Unit-Tests der Logik (Gebühr, Fristen, Zahlstatus, Datenbank, Protokoll-Helfer, Pseudonymisierung).
+- `pio test -e native`: 78 Unit-Tests der Logik und der Hilfsbausteine (Gebühr, Fristen, Zahlstatus, Datenbank, Ruftaste-Anfragen, Protokoll-Helfer, Pseudonymisierung, Ereignisprotokoll, Eingabezeilen, Servo-Fahrt).
 - `python3 tools/testprotokoll.py ergebnis.json`: führt TC01 bis TC22 und den explorativen Test E1 des Testkonzepts über die HTTP-Schnittstellen aus. Resultate: [`docs/testprotokoll/`](docs/testprotokoll/Testprotokoll-Parksystem.pdf) (Protokoll als PDF, Rohdaten in `rohdaten/`).
 - `python3 tools/hwtest.py`: Hardware-Test mit beiden Picos über USB-Seriell (Einfahrt, Anzeige, Registrierung, Gebühr, Bezahlung, Ausfahrt, Vollbelegung, Ruftaste).
 - `python3 tools/hwtest_http.py`: prüft Weboberfläche, Bezahlung, Personal-Freigabe und Löschfrist über das WLAN `Parkhaus`.
@@ -113,12 +113,15 @@ Die Ports findest du mit `ls /dev/cu.usbmodem*`. Beim allerersten Flashen eines 
 
 ```
 platformio.ini            Umgebungen kasse, schranke, native
-include/config.h          WLAN, Adressen, Pins, Tarif, Zeitraffer
+include/config.h          WLAN, Adressen, Pins, Zeitraffer, Intervalle, Puffergrössen
 include/webstyle.h        gemeinsames Stylesheet der Weboberflächen
-lib/ParkLogic/            Gebühr, Zahlstatus, Fristen, Datenbank (ohne Hardware testbar)
-lib/ParkProtocol/         JSON- und URL-Helfer für die Pico-Schnittstelle
+include/webjson.h         sendJson für beide Weboberflächen
+lib/ParkLogic/            Gebühr, Zahlstatus, Fristen, Datenbank, Ruftaste-Anfragen (ohne Hardware testbar)
+lib/ParkProtocol/         JSON-, URL- und Text-Helfer für die Pico-Schnittstelle
+lib/ParkSupport/          Ereignisprotokoll, Eingabezeilen der Konsole, Servo-Winkelschritt
 src/kasse/                Firmware Kassen-Pico (Access Point, Weboberfläche, API)
 src/schranke/             Firmware Schranken-Pico (Servos, Kennzeichen-Simulation, Ruftaste)
 test/                     Unit-Tests (Unity, native)
 tools/                    Hardware-Tests (Python)
+REVIEW.md                 Code-Review und Reflexion zum Refactoring (Branch refactoring)
 ```
