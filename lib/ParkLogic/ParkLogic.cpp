@@ -209,23 +209,23 @@ EntryResult ParkingDb::issueTicket(uint32_t nowSec, std::string &codeOut) {
 }
 
 Quote ParkingDb::quote(const std::string &id, uint32_t nowSec) const {
-  Quote q;
+  Quote result;
   int idx = findParked(id);
   if (idx < 0) {
-    return q;
+    return result;
   }
   const ParkRecord &rec = records_[idx];
-  q.found = true;
-  q.entrySec = rec.entrySec;
-  q.durationSec = nowSec - rec.entrySec;
-  q.feeRappen = calcFeeRappen(q.durationSec);
-  q.paidRappen = rec.paidRappen;
-  q.dueRappen = q.feeRappen > rec.paidRappen ? q.feeRappen - rec.paidRappen : 0;
+  result.found = true;
+  result.entrySec = rec.entrySec;
+  result.durationSec = nowSec - rec.entrySec;
+  result.feeRappen = calcFeeRappen(result.durationSec);
+  result.paidRappen = rec.paidRappen;
+  result.dueRappen = result.feeRappen > rec.paidRappen ? result.feeRappen - rec.paidRappen : 0;
   if (rec.hasPaid && nowSec - rec.paidAtSec <= PAID_VALID_SECONDS) {
-    q.payValid = true;
-    q.validLeftSec = PAID_VALID_SECONDS - (nowSec - rec.paidAtSec);
+    result.payValid = true;
+    result.validLeftSec = PAID_VALID_SECONDS - (nowSec - rec.paidAtSec);
   }
-  return q;
+  return result;
 }
 
 PayResult ParkingDb::pay(const std::string &id, const std::string &method, bool simulateDecline,
@@ -241,37 +241,37 @@ PayResult ParkingDb::pay(const std::string &id, const std::string &method, bool 
   if (simulateDecline) {
     return PAY_DECLINED;
   }
-  Quote q = quote(id, nowSec);
+  Quote bill = quote(id, nowSec);
   ParkRecord &rec = records_[idx];
-  rec.paidRappen += q.dueRappen;
+  rec.paidRappen += bill.dueRappen;
   rec.hasPaid = true;
   rec.paidAtSec = nowSec;
   rec.method = method;
-  paidNowRappen = q.dueRappen;
+  paidNowRappen = bill.dueRappen;
   return PAY_OK;
 }
 
 ExitDecision ParkingDb::tryExit(const std::string &id, uint32_t nowSec) {
-  ExitDecision d;
+  ExitDecision decision;
   int idx = findParked(id);
   if (idx < 0) {
-    d.result = EXIT_UNKNOWN;
-    return d;
+    decision.result = EXIT_UNKNOWN;
+    return decision;
   }
-  Quote q = quote(id, nowSec);
-  d.dueRappen = q.dueRappen;
+  Quote bill = quote(id, nowSec);
+  decision.dueRappen = bill.dueRappen;
   if (!records_[idx].hasPaid) {
-    d.result = EXIT_UNPAID;
-    return d;
+    decision.result = EXIT_UNPAID;
+    return decision;
   }
-  if (!q.payValid) {
-    d.result = EXIT_EXPIRED;
-    return d;
+  if (!bill.payValid) {
+    decision.result = EXIT_EXPIRED;
+    return decision;
   }
   records_[idx].exited = true;
   records_[idx].exitSec = nowSec;
-  d.result = EXIT_OPEN;
-  return d;
+  decision.result = EXIT_OPEN;
+  return decision;
 }
 
 uint32_t ParkingDb::purge(uint32_t nowSec, std::vector<std::string> *removedIds) {
