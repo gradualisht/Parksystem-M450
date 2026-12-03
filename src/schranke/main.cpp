@@ -243,7 +243,8 @@ static Outcome processExit(const std::string &raw) {
   } else if (o.result == "UNPAID") {
     o.message = "Bitte zuerst an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else if (o.result == "EXPIRED") {
-    o.message = "Die Zahlung ist älter als 15 Minuten. Bitte an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
+    o.message = "Die Zahlung ist älter als " + num(PAID_VALID_SECONDS / 60) +
+                  " Minuten. Bitte an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else {
     o.message = "Fahrzeug nicht registriert. Bitte die Ruftaste drücken.";
   }

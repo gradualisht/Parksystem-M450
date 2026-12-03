@@ -35,6 +35,26 @@ void test_ticket_code_is_not_a_plate(void) {
   TEST_ASSERT_FALSE(isValidPlate("TK0001"));
 }
 
+// ---- Tarif- und Ergebnistexte ---------------------------------------------
+
+void test_tariff_text_is_derived_from_the_constants(void) {
+  TEST_ASSERT_EQUAL_STRING("CHF 2.00 pro angefangene 30 Minuten", tariffText().c_str());
+}
+
+void test_entry_result_names(void) {
+  TEST_ASSERT_EQUAL_STRING("OK", entryResultName(ENTRY_OK));
+  TEST_ASSERT_EQUAL_STRING("FULL", entryResultName(ENTRY_FULL));
+  TEST_ASSERT_EQUAL_STRING("INVALID", entryResultName(ENTRY_INVALID));
+  TEST_ASSERT_EQUAL_STRING("DUPLICATE", entryResultName(ENTRY_DUPLICATE));
+}
+
+void test_exit_result_names(void) {
+  TEST_ASSERT_EQUAL_STRING("OPEN", exitResultName(EXIT_OPEN));
+  TEST_ASSERT_EQUAL_STRING("UNPAID", exitResultName(EXIT_UNPAID));
+  TEST_ASSERT_EQUAL_STRING("EXPIRED", exitResultName(EXIT_EXPIRED));
+  TEST_ASSERT_EQUAL_STRING("UNKNOWN", exitResultName(EXIT_UNKNOWN));
+}
+
 // ---- Gebuehr (US4) --------------------------------------------------------
 
 void test_fee_zero_seconds_is_free(void) {
@@ -349,6 +369,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_valid_plates);
   RUN_TEST(test_invalid_plates);
   RUN_TEST(test_ticket_code_is_not_a_plate);
+  RUN_TEST(test_tariff_text_is_derived_from_the_constants);
+  RUN_TEST(test_entry_result_names);
+  RUN_TEST(test_exit_result_names);
   RUN_TEST(test_fee_zero_seconds_is_free);
   RUN_TEST(test_fee_first_started_block_counts_full);
   RUN_TEST(test_fee_next_block_starts_after_30_minutes);

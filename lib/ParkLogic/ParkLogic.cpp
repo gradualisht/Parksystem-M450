@@ -87,6 +87,38 @@ std::string formatSimTime(uint32_t seconds) {
   return buf;
 }
 
+std::string tariffText() {
+  return "CHF " + formatChf(BLOCK_RAPPEN) + " pro angefangene " + std::to_string(BLOCK_SECONDS / 60) + " Minuten";
+}
+
+const char *entryResultName(EntryResult result) {
+  switch (result) {
+    case ENTRY_OK:
+      return "OK";
+    case ENTRY_FULL:
+      return "FULL";
+    case ENTRY_INVALID:
+      return "INVALID";
+    case ENTRY_DUPLICATE:
+      return "DUPLICATE";
+  }
+  return "DUPLICATE";
+}
+
+const char *exitResultName(ExitResult result) {
+  switch (result) {
+    case EXIT_OPEN:
+      return "OPEN";
+    case EXIT_UNPAID:
+      return "UNPAID";
+    case EXIT_EXPIRED:
+      return "EXPIRED";
+    case EXIT_UNKNOWN:
+      return "UNKNOWN";
+  }
+  return "UNKNOWN";
+}
+
 // ---- SimClock -------------------------------------------------------------
 
 SimClock::SimClock(uint32_t startSeconds, uint32_t scale)

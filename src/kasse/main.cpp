@@ -45,8 +45,6 @@ static char inputBuffer[64];
 static uint8_t inputLength = 0;
 static uint32_t lastTickMs = 0;
 
-static const char TARIFF_TEXT[] = "CHF 2.00 pro angefangene 30 Minuten";
-
 static uint32_t simNow() { return simClock.nowSeconds(); }
 
 static std::string num(uint32_t value) {
@@ -97,7 +95,7 @@ static void handleStyle() { server.send(200, "text/css; charset=utf-8", String(S
 
 static void handleState() {
   sendJson(200, "{" + freeJson() + ",\"simTime\":" + quoted(formatSimTime(simNow())) +
-                    ",\"scale\":" + num(simClock.scale()) + ",\"tariff\":" + quoted(TARIFF_TEXT) +
+                    ",\"scale\":" + num(simClock.scale()) + ",\"tariff\":" + quoted(tariffText()) +
                     ",\"validMinutes\":" + num(PAID_VALID_SECONDS / 60) + "}");
 }
 
@@ -107,7 +105,7 @@ static std::string quoteJson(const std::string &id) {
     return "{\"found\":false}";
   }
   return "{\"found\":true,\"id\":" + quoted(id) + ",\"entry\":" + quoted(formatSimTime(q.entrySec)) +
-         ",\"duration\":" + quoted(formatDuration(q.durationSec)) + ",\"tariff\":" + quoted(TARIFF_TEXT) +
+         ",\"duration\":" + quoted(formatDuration(q.durationSec)) + ",\"tariff\":" + quoted(tariffText()) +
          ",\"fee\":" + quoted(formatChf(q.feeRappen)) + ",\"paid\":" + quoted(formatChf(q.paidRappen)) +
          ",\"due\":" + quoted(formatChf(q.dueRappen)) + ",\"payValid\":" + (q.payValid ? "true" : "false") +
          ",\"validLeftMin\":" + num((q.validLeftSec + 59) / 60) + "}";
@@ -171,10 +169,7 @@ static void handleEntry() {
   }
   std::string id = normalizeId(server.arg("id").c_str());
   EntryResult r = db.enter(id, simNow());
-  const char *name = r == ENTRY_OK        ? "OK"
-                     : r == ENTRY_FULL    ? "FULL"
-                     : r == ENTRY_INVALID ? "INVALID"
-                                          : "DUPLICATE";
+  const char *name = entryResultName(r);
   logEvent("ENTRY id=%s result=%s free=%u", id.c_str(), name, (unsigned)db.freeSpots());
   sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + quoted(id) + "," + freeJson() + "}");
 }
@@ -185,10 +180,7 @@ static void handleExit() {
   }
   std::string id = normalizeId(server.arg("id").c_str());
   ExitDecision d = db.tryExit(id, simNow());
-  const char *name = d.result == EXIT_OPEN      ? "OPEN"
-                     : d.result == EXIT_UNPAID  ? "UNPAID"
-                     : d.result == EXIT_EXPIRED ? "EXPIRED"
-                                                : "UNKNOWN";
+  const char *name = exitResultName(d.result);
   logEvent("EXIT id=%s result=%s due=%s free=%u", id.c_str(), name, formatChf(d.dueRappen).c_str(),
            (unsigned)db.freeSpots());
   sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + quoted(id) + ",\"due\":" +
@@ -469,7 +461,7 @@ void loop() {
       anonymizeLog(removedIds[i]);  // Kennzeichen auch aus dem Ereignisprotokoll entfernen (Befund F2)
     }
     if (removed > 0) {
-      logEvent("PURGE removed=%u retention=24h", (unsigned)removed);
+      logEvent("PURGE removed=%u retention=%uh", (unsigned)removed, (unsigned)(RETENTION_SECONDS / 3600));
     }
   }
 }

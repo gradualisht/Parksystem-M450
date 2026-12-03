@@ -47,6 +47,9 @@ std::string formatDuration(uint32_t seconds);
 // 29415 -> "T1 08:10:15" (Tag 1, Uhrzeit der Simulation)
 std::string formatSimTime(uint32_t seconds);
 
+// Tarif als Anzeigetext, z. B. "CHF 2.00 pro angefangene 30 Minuten" (US4).
+std::string tariffText();
+
 // ---- Zeitraffer -----------------------------------------------------------
 
 // Simulationsuhr: laeuft mit einem Faktor schneller als die echte Zeit, damit
@@ -87,6 +90,10 @@ struct ParkRecord {
 enum EntryResult { ENTRY_OK, ENTRY_FULL, ENTRY_INVALID, ENTRY_DUPLICATE };
 enum PayResult { PAY_OK, PAY_UNKNOWN, PAY_BAD_METHOD, PAY_DECLINED };
 enum ExitResult { EXIT_OPEN, EXIT_UNKNOWN, EXIT_UNPAID, EXIT_EXPIRED };
+
+// Namen der Ergebnisse in der Geraete-Schnittstelle (JSON) und im Ereignisprotokoll.
+const char *entryResultName(EntryResult result);
+const char *exitResultName(ExitResult result);
 
 struct Quote {
   bool found;
