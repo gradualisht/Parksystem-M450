@@ -1,6 +1,8 @@
 #ifndef PARK_PROTOCOL_H
 #define PARK_PROTOCOL_H
 
+#include <stdarg.h>
+#include <stdint.h>
 #include <string>
 
 // Kleine Helfer fuer die HTTP/JSON-Schnittstelle zwischen Schranken-Pico und Kassen-Pico.
@@ -9,6 +11,16 @@
 
 // Maskiert ", \ und Steuerzeichen fuer JSON-Strings.
 std::string jsonEscape(const std::string &text);
+
+// Baut JSON-Werte: jsonQuote("a") -> "a" mit Anfuehrungszeichen, jsonBool(true) -> true.
+std::string jsonQuote(const std::string &text);
+const char *jsonBool(bool value);
+
+// 42 -> "42"
+std::string toDecimal(uint32_t value);
+
+// Wie vsnprintf, aber in einen std::string beliebiger Laenge.
+std::string formatV(const char *fmt, va_list args);
 
 // Liest den String-Wert zu "key" aus einem flachen JSON-Objekt; sonst fallback.
 std::string jsonGetString(const std::string &body, const std::string &key,

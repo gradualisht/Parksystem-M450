@@ -66,21 +66,12 @@ static std::vector<std::string> eventLog;
 static char inputBuffer[64];
 static uint8_t inputLength = 0;
 
-static std::string num(uint32_t value) {
-  char buf[16];
-  snprintf(buf, sizeof(buf), "%u", (unsigned)value);
-  return buf;
-}
-
-static std::string quoted(const std::string &text) { return "\"" + jsonEscape(text) + "\""; }
-
 static void logEvent(const char *fmt, ...) {
-  char msg[200];
   va_list args;
   va_start(args, fmt);
-  vsnprintf(msg, sizeof(msg), fmt, args);
+  std::string message = formatV(fmt, args);
   va_end(args);
-  std::string line = "t=" + num(millis() / 1000) + "s " + msg;
+  std::string line = "t=" + toDecimal(millis() / 1000) + "s " + message;
   Serial.println(line.c_str());
   eventLog.push_back(line);
   if (eventLog.size() > 20) {
@@ -207,7 +198,7 @@ static Outcome processEntry(const std::string &raw) {
   if (o.result == "OK") {
     barrierOpen(entryGate);  // sofort oeffnen, danach erst die Zeit stoppen (NFR1)
     o.opened = true;
-    o.message = "Willkommen, die Schranke öffnet. Freie Plätze: " + num((uint32_t)lastFree) + ".";
+    o.message = "Willkommen, die Schranke öffnet. Freie Plätze: " + toDecimal((uint32_t)lastFree) + ".";
   } else if (o.result == "FULL") {
     o.message = "Besetzt. Die Einfahrt ist gesperrt.";
   } else if (o.result == "DUPLICATE") {
@@ -243,7 +234,7 @@ static Outcome processExit(const std::string &raw) {
   } else if (o.result == "UNPAID") {
     o.message = "Bitte zuerst an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else if (o.result == "EXPIRED") {
-    o.message = "Die Zahlung ist älter als " + num(PAID_VALID_SECONDS / 60) +
+    o.message = "Die Zahlung ist älter als " + toDecimal(PAID_VALID_SECONDS / 60) +
                   " Minuten. Bitte an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else {
     o.message = "Fahrzeug nicht registriert. Bitte die Ruftaste drücken.";
@@ -295,7 +286,7 @@ static void pollCall() {
   lastCallPollMs = millis();
   Barrier &gate = callOutbound ? exitGate : entryGate;
   std::string body;
-  int code = kasseRequest(false, "/api/callstatus?call=" + num(callNo), body);
+  int code = kasseRequest(false, "/api/callstatus?call=" + toDecimal(callNo), body);
   if (code == 404) {
     // Kasse kennt die Anfrage nicht mehr (z. B. nach einem Neustart): nicht ewig warten.
     callActive = false;
@@ -333,17 +324,17 @@ static void sendJson(int code, const std::string &body) {
 }
 
 static std::string gateJson(const Barrier &b) {
-  return std::string("{\"open\":") + (b.isOpen ? "true" : "false") + ",\"text\":" + quoted(b.text) + "}";
+  return std::string("{\"open\":") + jsonBool(b.isOpen) + ",\"text\":" + jsonQuote(b.text) + "}";
 }
 
 static void handleStatus() {
-  std::string json = std::string("{\"online\":") + (kasseOnline ? "true" : "false") + ",\"free\":" +
+  std::string json = std::string("{\"online\":") + jsonBool(kasseOnline) + ",\"free\":" +
                      std::to_string(lastFree) + ",\"capacity\":" + std::to_string(lastCapacity) +
                      ",\"entry\":" + gateJson(entryGate) + ",\"exit\":" + gateJson(exitGate) +
                      ",\"latencyMs\":" + std::to_string(lastLatencyMs) + ",\"log\":[";
   for (size_t i = 0; i < eventLog.size(); i++) {
     // Oeffentlich einsehbar: Kennzeichen nur als Pseudonym ausgeben (US8 / AC2, Befund F1)
-    json += std::string(i ? "," : "") + quoted(maskIdInLogLine(eventLog[eventLog.size() - 1 - i]));
+    json += std::string(i ? "," : "") + jsonQuote(maskIdInLogLine(eventLog[eventLog.size() - 1 - i]));
   }
   json += "]}";
   sendJson(200, json);

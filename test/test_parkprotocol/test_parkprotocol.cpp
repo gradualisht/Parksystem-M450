@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <unity.h>
 #include "ParkProtocol.h"
 
@@ -51,6 +52,41 @@ void test_url_encode(void) {
   TEST_ASSERT_EQUAL_STRING("a%20b%26c", urlEncode("a b&c").c_str());
 }
 
+void test_to_decimal(void) {
+  TEST_ASSERT_EQUAL_STRING("0", toDecimal(0).c_str());
+  TEST_ASSERT_EQUAL_STRING("42", toDecimal(42).c_str());
+  TEST_ASSERT_EQUAL_STRING("4294967295", toDecimal(4294967295u).c_str());
+}
+
+void test_json_quote_escapes_and_wraps(void) {
+  TEST_ASSERT_EQUAL_STRING("\"abc\"", jsonQuote("abc").c_str());
+  TEST_ASSERT_EQUAL_STRING("\"a\\\"b\"", jsonQuote("a\"b").c_str());
+  TEST_ASSERT_EQUAL_STRING("\"\"", jsonQuote("").c_str());
+}
+
+void test_json_bool(void) {
+  TEST_ASSERT_EQUAL_STRING("true", jsonBool(true));
+  TEST_ASSERT_EQUAL_STRING("false", jsonBool(false));
+}
+
+static std::string formatLine(const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  std::string line = formatV(fmt, args);
+  va_end(args);
+  return line;
+}
+
+void test_format_v_formats_like_printf(void) {
+  TEST_ASSERT_EQUAL_STRING("ENTRY id=ZH1 free=4", formatLine("ENTRY id=%s free=%u", "ZH1", 4u).c_str());
+  TEST_ASSERT_EQUAL_STRING("", formatLine("%s", "").c_str());
+}
+
+void test_format_v_does_not_truncate_long_lines(void) {
+  std::string longText(500, 'x');
+  TEST_ASSERT_EQUAL_UINT32(503, formatLine("id=%s", longText.c_str()).size());
+}
+
 void test_pseudonym_is_stable_and_hides_the_plate(void) {
   std::string a = pseudonymize("ZH123456");
   TEST_ASSERT_EQUAL_STRING(a.c_str(), pseudonymize("ZH123456").c_str());
@@ -94,6 +130,11 @@ int main(int argc, char **argv) {
   RUN_TEST(test_get_int_missing_or_not_a_number_gives_fallback);
   RUN_TEST(test_json_escape);
   RUN_TEST(test_url_encode);
+  RUN_TEST(test_to_decimal);
+  RUN_TEST(test_json_quote_escapes_and_wraps);
+  RUN_TEST(test_json_bool);
+  RUN_TEST(test_format_v_formats_like_printf);
+  RUN_TEST(test_format_v_does_not_truncate_long_lines);
   RUN_TEST(test_pseudonym_is_stable_and_hides_the_plate);
   RUN_TEST(test_mask_replaces_id_value_in_log_line);
   RUN_TEST(test_mask_handles_id_at_end_empty_id_and_paid_field);

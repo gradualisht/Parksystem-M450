@@ -25,6 +25,29 @@ std::string jsonEscape(const std::string &text) {
   return out;
 }
 
+std::string jsonQuote(const std::string &text) { return "\"" + jsonEscape(text) + "\""; }
+
+const char *jsonBool(bool value) { return value ? "true" : "false"; }
+
+std::string toDecimal(uint32_t value) {
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u", (unsigned)value);
+  return buf;
+}
+
+std::string formatV(const char *fmt, va_list args) {
+  va_list measure;
+  va_copy(measure, args);
+  int length = vsnprintf(NULL, 0, fmt, measure);
+  va_end(measure);
+  if (length <= 0) {
+    return "";
+  }
+  std::string out((size_t)length, '\0');
+  vsnprintf(&out[0], (size_t)length + 1, fmt, args);
+  return out;
+}
+
 // Position direkt hinter "key": (Leerzeichen uebersprungen) oder npos.
 static size_t valueStart(const std::string &body, const std::string &key) {
   std::string needle = "\"" + key + "\"";

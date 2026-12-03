@@ -47,22 +47,13 @@ static uint32_t lastTickMs = 0;
 
 static uint32_t simNow() { return simClock.nowSeconds(); }
 
-static std::string num(uint32_t value) {
-  char buf[16];
-  snprintf(buf, sizeof(buf), "%u", (unsigned)value);
-  return buf;
-}
-
-static std::string quoted(const std::string &text) { return "\"" + jsonEscape(text) + "\""; }
-
 // Ereignis auf Serial ausgeben und fuer die Personal-Seite merken.
 static void logEvent(const char *fmt, ...) {
-  char msg[160];
   va_list args;
   va_start(args, fmt);
-  vsnprintf(msg, sizeof(msg), fmt, args);
+  std::string message = formatV(fmt, args);
   va_end(args);
-  std::string line = formatSimTime(simNow()) + " " + msg;
+  std::string line = formatSimTime(simNow()) + " " + message;
   Serial.println(line.c_str());
   eventLog.push_back(line);
   if (eventLog.size() > 30) {
@@ -83,8 +74,8 @@ static void sendJson(int code, const std::string &body) {
 }
 
 static std::string freeJson() {
-  return "\"free\":" + num(db.freeSpots()) + ",\"capacity\":" + num(db.capacity()) +
-         ",\"occupied\":" + num(db.parkedCount());
+  return "\"free\":" + toDecimal(db.freeSpots()) + ",\"capacity\":" + toDecimal(db.capacity()) +
+         ",\"occupied\":" + toDecimal(db.parkedCount());
 }
 
 // ---- Gast-Seiten ----------------------------------------------------------
@@ -94,9 +85,9 @@ static void handleIndex() { server.send(200, "text/html; charset=utf-8", String(
 static void handleStyle() { server.send(200, "text/css; charset=utf-8", String(STYLE_CSS)); }
 
 static void handleState() {
-  sendJson(200, "{" + freeJson() + ",\"simTime\":" + quoted(formatSimTime(simNow())) +
-                    ",\"scale\":" + num(simClock.scale()) + ",\"tariff\":" + quoted(tariffText()) +
-                    ",\"validMinutes\":" + num(PAID_VALID_SECONDS / 60) + "}");
+  sendJson(200, "{" + freeJson() + ",\"simTime\":" + jsonQuote(formatSimTime(simNow())) +
+                    ",\"scale\":" + toDecimal(simClock.scale()) + ",\"tariff\":" + jsonQuote(tariffText()) +
+                    ",\"validMinutes\":" + toDecimal(PAID_VALID_SECONDS / 60) + "}");
 }
 
 static std::string quoteJson(const std::string &id) {
@@ -104,11 +95,11 @@ static std::string quoteJson(const std::string &id) {
   if (!q.found) {
     return "{\"found\":false}";
   }
-  return "{\"found\":true,\"id\":" + quoted(id) + ",\"entry\":" + quoted(formatSimTime(q.entrySec)) +
-         ",\"duration\":" + quoted(formatDuration(q.durationSec)) + ",\"tariff\":" + quoted(tariffText()) +
-         ",\"fee\":" + quoted(formatChf(q.feeRappen)) + ",\"paid\":" + quoted(formatChf(q.paidRappen)) +
-         ",\"due\":" + quoted(formatChf(q.dueRappen)) + ",\"payValid\":" + (q.payValid ? "true" : "false") +
-         ",\"validLeftMin\":" + num((q.validLeftSec + 59) / 60) + "}";
+  return "{\"found\":true,\"id\":" + jsonQuote(id) + ",\"entry\":" + jsonQuote(formatSimTime(q.entrySec)) +
+         ",\"duration\":" + jsonQuote(formatDuration(q.durationSec)) + ",\"tariff\":" + jsonQuote(tariffText()) +
+         ",\"fee\":" + jsonQuote(formatChf(q.feeRappen)) + ",\"paid\":" + jsonQuote(formatChf(q.paidRappen)) +
+         ",\"due\":" + jsonQuote(formatChf(q.dueRappen)) + ",\"payValid\":" + jsonBool(q.payValid) +
+         ",\"validLeftMin\":" + toDecimal((q.validLeftSec + 59) / 60) + "}";
 }
 
 static void handleQuote() { sendJson(200, quoteJson(normalizeId(server.arg("id").c_str()))); }
@@ -120,7 +111,7 @@ static std::string payOutcome(const std::string &id, const std::string &method, 
   switch (r) {
     case PAY_OK:
       message = "Zahlung von CHF " + formatChf(paidNow) + " erfolgreich. Die Ausfahrt ist " +
-                num(PAID_VALID_SECONDS / 60) + " Minuten gültig.";
+                toDecimal(PAID_VALID_SECONDS / 60) + " Minuten gültig.";
       logEvent("PAY id=%s method=%s amount=%s result=OK", id.c_str(), method.c_str(),
                formatChf(paidNow).c_str());
       return "OK";
@@ -146,7 +137,7 @@ static void handlePay() {
   std::string method = server.arg("method").c_str();
   std::string message;
   std::string result = payOutcome(id, method, server.arg("decline") == "1", message);
-  sendJson(200, "{\"result\":" + quoted(result) + ",\"message\":" + quoted(message) + "}");
+  sendJson(200, "{\"result\":" + jsonQuote(result) + ",\"message\":" + jsonQuote(message) + "}");
 }
 
 // ---- Geraete-Schnittstelle fuer den Schranken-Pico -------------------------
@@ -171,7 +162,7 @@ static void handleEntry() {
   EntryResult r = db.enter(id, simNow());
   const char *name = entryResultName(r);
   logEvent("ENTRY id=%s result=%s free=%u", id.c_str(), name, (unsigned)db.freeSpots());
-  sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + quoted(id) + "," + freeJson() + "}");
+  sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + "," + freeJson() + "}");
 }
 
 static void handleExit() {
@@ -183,8 +174,8 @@ static void handleExit() {
   const char *name = exitResultName(d.result);
   logEvent("EXIT id=%s result=%s due=%s free=%u", id.c_str(), name, formatChf(d.dueRappen).c_str(),
            (unsigned)db.freeSpots());
-  sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + quoted(id) + ",\"due\":" +
-                    quoted(formatChf(d.dueRappen)) + "," + freeJson() + "}");
+  sendJson(200, "{\"result\":\"" + std::string(name) + "\",\"id\":" + jsonQuote(id) + ",\"due\":" +
+                    jsonQuote(formatChf(d.dueRappen)) + "," + freeJson() + "}");
 }
 
 static ServiceCall *findCall(uint32_t no) {
@@ -210,7 +201,7 @@ static void handleCall() {
     calls.erase(calls.begin());
   }
   logEvent("CALL no=%u dir=%s state=PENDING", (unsigned)call.no, call.outbound ? "out" : "in");
-  sendJson(200, "{\"result\":\"PENDING\",\"call\":" + num(call.no) + "}");
+  sendJson(200, "{\"result\":\"PENDING\",\"call\":" + toDecimal(call.no) + "}");
 }
 
 static void handleCallStatus() {
@@ -223,7 +214,7 @@ static void handleCallStatus() {
     return;
   }
   const char *state = call->state == CALL_PENDING ? "pending" : call->state == CALL_APPROVED ? "approved" : "rejected";
-  sendJson(200, "{\"state\":\"" + std::string(state) + "\",\"ticket\":" + quoted(call->ticket) + "}");
+  sendJson(200, "{\"state\":\"" + std::string(state) + "\",\"ticket\":" + jsonQuote(call->ticket) + "}");
 }
 
 // ---- Personal (US7, US8) ---------------------------------------------------
@@ -247,26 +238,26 @@ static void handleStaffState() {
     return;
   }
   uint32_t now = simNow();
-  std::string json = "{\"simTime\":" + quoted(formatSimTime(now)) + ",\"scale\":" + num(simClock.scale()) + "," +
+  std::string json = "{\"simTime\":" + jsonQuote(formatSimTime(now)) + ",\"scale\":" + toDecimal(simClock.scale()) + "," +
                      freeJson() + ",\"calls\":[";
   for (size_t i = 0; i < calls.size(); i++) {
     const ServiceCall &c = calls[i];
     const char *state = c.state == CALL_PENDING ? "pending" : c.state == CALL_APPROVED ? "approved" : "rejected";
-    json += std::string(i ? "," : "") + "{\"no\":" + num(c.no) + ",\"outbound\":" + (c.outbound ? "true" : "false") +
-            ",\"state\":\"" + state + "\",\"waitSec\":" + num((millis() - c.createdMs) / 1000) + "}";
+    json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(c.no) + ",\"outbound\":" + jsonBool(c.outbound) +
+            ",\"state\":\"" + state + "\",\"waitSec\":" + toDecimal((millis() - c.createdMs) / 1000) + "}";
   }
   json += "],\"records\":[";
   const std::vector<ParkRecord> &records = db.records();
   for (size_t i = 0; i < records.size(); i++) {
     const ParkRecord &r = records[i];
-    json += std::string(i ? "," : "") + "{\"no\":" + num(r.no) + ",\"id\":" + quoted(r.id) +
-            ",\"ticket\":" + (r.isTicket ? "true" : "false") + ",\"entry\":" + quoted(formatSimTime(r.entrySec)) +
-            ",\"exited\":" + (r.exited ? "true" : "false") + ",\"exit\":" + quoted(r.exited ? formatSimTime(r.exitSec) : "") +
-            ",\"paid\":" + quoted(r.hasPaid ? formatChf(r.paidRappen) : "") + "}";
+    json += std::string(i ? "," : "") + "{\"no\":" + toDecimal(r.no) + ",\"id\":" + jsonQuote(r.id) +
+            ",\"ticket\":" + jsonBool(r.isTicket) + ",\"entry\":" + jsonQuote(formatSimTime(r.entrySec)) +
+            ",\"exited\":" + jsonBool(r.exited) + ",\"exit\":" + jsonQuote(r.exited ? formatSimTime(r.exitSec) : "") +
+            ",\"paid\":" + jsonQuote(r.hasPaid ? formatChf(r.paidRappen) : "") + "}";
   }
   json += "],\"log\":[";
   for (size_t i = 0; i < eventLog.size(); i++) {
-    json += std::string(i ? "," : "") + quoted(eventLog[eventLog.size() - 1 - i]);
+    json += std::string(i ? "," : "") + jsonQuote(eventLog[eventLog.size() - 1 - i]);
   }
   json += "]}";
   sendJson(200, json);
@@ -300,7 +291,7 @@ static void handleStaffApprove() {
   if (d.result != EXIT_OPEN) {
     std::string why = d.result == EXIT_UNKNOWN ? "Fahrzeug nicht registriert."
                                                : "Nicht freigegeben: Gebühr offen (CHF " + formatChf(d.dueRappen) + ").";
-    sendJson(200, "{\"result\":\"ERROR\",\"message\":" + quoted(why) + "}");
+    sendJson(200, "{\"result\":\"ERROR\",\"message\":" + jsonQuote(why) + "}");
     return;
   }
   call->state = CALL_APPROVED;
@@ -330,7 +321,7 @@ static void handleStaffScale() {
   if (ok) {
     logEvent("SCALE value=%u", (unsigned)value);
   }
-  sendJson(200, std::string("{\"result\":\"") + (ok ? "OK" : "ERROR") + "\",\"scale\":" + num(simClock.scale()) + "}");
+  sendJson(200, std::string("{\"result\":\"") + (ok ? "OK" : "ERROR") + "\",\"scale\":" + toDecimal(simClock.scale()) + "}");
 }
 
 // ---- Serielle Kommandos ----------------------------------------------------
