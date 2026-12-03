@@ -2,6 +2,7 @@
 #include <unity.h>
 #include "EventLog.h"
 #include "LineBuffer.h"
+#include "ServoMotion.h"
 #include "ParkProtocol.h"
 
 void setUp(void) {}
@@ -89,6 +90,34 @@ void test_line_buffer_starts_empty_after_take_and_allows_editing(void) {
   TEST_ASSERT_EQUAL_STRING("list", buffer.take());
 }
 
+// ---- ServoMotion ------------------------------------------------------------
+
+void test_servo_steps_toward_the_target_by_at_most_max_step(void) {
+  TEST_ASSERT_EQUAL_INT(3, servoStepToward(0, 90, 3));
+  TEST_ASSERT_EQUAL_INT(87, servoStepToward(90, 0, 3));
+}
+
+void test_servo_does_not_overshoot_the_target(void) {
+  TEST_ASSERT_EQUAL_INT(90, servoStepToward(88, 90, 3));
+  TEST_ASSERT_EQUAL_INT(0, servoStepToward(1, 0, 3));
+  TEST_ASSERT_EQUAL_INT(90, servoStepToward(87, 90, 3));  // genau ein voller Schritt
+  TEST_ASSERT_EQUAL_INT(0, servoStepToward(3, 0, 3));
+}
+
+void test_servo_stays_when_target_is_reached(void) {
+  TEST_ASSERT_EQUAL_INT(45, servoStepToward(45, 45, 3));
+}
+
+void test_servo_needs_30_steps_for_90_degrees(void) {
+  int angle = 0;
+  int steps = 0;
+  while (angle != 90) {
+    angle = servoStepToward(angle, 90, 3);
+    steps++;
+  }
+  TEST_ASSERT_EQUAL_INT(30, steps);
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_event_log_keeps_lines_in_order);
@@ -99,5 +128,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_line_buffer_accepts_carriage_return_and_ignores_empty_lines);
   RUN_TEST(test_line_buffer_cuts_overlong_lines);
   RUN_TEST(test_line_buffer_starts_empty_after_take_and_allows_editing);
+  RUN_TEST(test_servo_steps_toward_the_target_by_at_most_max_step);
+  RUN_TEST(test_servo_does_not_overshoot_the_target);
+  RUN_TEST(test_servo_stays_when_target_is_reached);
+  RUN_TEST(test_servo_needs_30_steps_for_90_degrees);
   return UNITY_END();
 }

@@ -10,6 +10,7 @@
 #include "LineBuffer.h"
 #include "ParkLogic.h"
 #include "ParkProtocol.h"
+#include "ServoMotion.h"
 #include "config.h"
 #include "webjson.h"
 #include "pages.h"
@@ -39,9 +40,9 @@ struct Barrier {
   uint32_t lastStepMs;
 };
 
-static Barrier entryGate = {"einfahrt", &entryServo, PIN_SERVO_ENTRY, false, 0, "Bereit.",
+static Barrier entryBarrier = {"einfahrt", &entryServo, PIN_SERVO_ENTRY, false, 0, "Bereit.",
                             SERVO_ANGLE_CLOSED, SERVO_ANGLE_CLOSED, 0};
-static Barrier exitGate = {"ausfahrt", &exitServo, PIN_SERVO_EXIT, false, 0, "Bereit.",
+static Barrier exitBarrier = {"ausfahrt", &exitServo, PIN_SERVO_EXIT, false, 0, "Bereit.",
                            SERVO_ANGLE_CLOSED, SERVO_ANGLE_CLOSED, 0};
 
 struct Outcome {
@@ -82,48 +83,45 @@ static void logEvent(const char *fmt, ...) {
 
 // Startet die Bewegung zum Zielwinkel. Der erste Schritt erfolgt sofort (NFR1),
 // die weiteren Schritte fahren in barrierUpdate().
-static void barrierMoveTo(Barrier &b, int target) {
-  b.target = target;
-  b.lastStepMs = millis() - SERVO_STEP_MS;
+static void barrierMoveTo(Barrier &barrier, int target) {
+  barrier.target = target;
+  barrier.lastStepMs = millis() - SERVO_STEP_MS;
 }
 
-static void barrierOpen(Barrier &b) {
-  barrierMoveTo(b, SERVO_ANGLE_OPEN);
-  b.isOpen = true;
-  b.closeAtMs = millis() + BARRIER_OPEN_MS;
+static void barrierOpen(Barrier &barrier) {
+  barrierMoveTo(barrier, SERVO_ANGLE_OPEN);
+  barrier.isOpen = true;
+  barrier.closeAtMs = millis() + BARRIER_OPEN_MS;
 }
 
-static void barrierClose(Barrier &b) {
-  barrierMoveTo(b, SERVO_ANGLE_CLOSED);
-  b.isOpen = false;
+static void barrierClose(Barrier &barrier) {
+  barrierMoveTo(barrier, SERVO_ANGLE_CLOSED);
+  barrier.isOpen = false;
 }
 
 // Faehrt die Bewegung schrittweise und schliesst die Schranke nach BARRIER_OPEN_MS.
 // Alle Zeitvergleiche sind bei einem millis()-Ueberlauf korrekt.
-static void barrierUpdate(Barrier &b) {
+static void barrierUpdate(Barrier &barrier) {
   uint32_t now = millis();
-  if (b.angle != b.target) {
-    if (now - b.lastStepMs >= SERVO_STEP_MS) {
-      b.lastStepMs = now;
-      int diff = b.target - b.angle;
-      int step = diff > 0 ? (diff < SERVO_STEP_DEG ? diff : SERVO_STEP_DEG)
-                          : (-diff < SERVO_STEP_DEG ? diff : -SERVO_STEP_DEG);
-      b.angle += step;
-      b.servo->write(b.angle);
+  if (barrier.angle != barrier.target) {
+    if (now - barrier.lastStepMs >= SERVO_STEP_MS) {
+      barrier.lastStepMs = now;
+      barrier.angle = servoStepToward(barrier.angle, barrier.target, SERVO_STEP_DEG);
+      barrier.servo->write(barrier.angle);
     }
   }
-  if (b.isOpen && (int32_t)(now - b.closeAtMs) >= 0) {
-    barrierClose(b);
-    logEvent("BARRIER gate=%s state=closed", b.name);
+  if (barrier.isOpen && (int32_t)(now - barrier.closeAtMs) >= 0) {
+    barrierClose(barrier);
+    logEvent("BARRIER gate=%s state=closed", barrier.name);
   }
 }
 
 // Fahrt in die Grundstellung beim Start, die Servos nacheinander (geringerer Anlaufstrom).
 // Die Servos bleiben danach angehaengt: Servo::detach() des Cores wartet unbegrenzt auf den
 // PIO-Zustand "halt" und kann die Hauptschleife blockieren.
-static void barrierInit(Barrier &b) {
-  b.servo->attach(b.pin, SERVO_PULSE_MIN_US, SERVO_PULSE_MAX_US);
-  b.servo->write(SERVO_ANGLE_CLOSED);
+static void barrierInit(Barrier &barrier) {
+  barrier.servo->attach(barrier.pin, SERVO_PULSE_MIN_US, SERVO_PULSE_MAX_US);
+  barrier.servo->write(SERVO_ANGLE_CLOSED);
   delay(SERVO_INIT_MS);
 }
 
@@ -172,30 +170,30 @@ static void pollFree() {
 static const char MSG_NOT_RECOGNIZED[] = "Kennzeichen nicht erkannt. Bitte die Ruftaste drücken.";
 static const char MSG_KASSE_OFFLINE[] = "Kasse nicht erreichbar. Schranke bleibt geschlossen.";
 
-static Outcome finish(Outcome o, uint32_t startMs) {
+static Outcome withLatency(Outcome o, uint32_t startMs) {
   o.latencyMs = millis() - startMs;
   return o;
 }
 
-static Outcome processEntry(const std::string &raw) {
+static Outcome decideEntry(const std::string &raw) {
   uint32_t t0 = millis();
   Outcome o = {"", "", false, 0};
   std::string id = normalizeId(raw);
   if (id.empty()) {
     o.result = "NOT_RECOGNIZED";
     o.message = MSG_NOT_RECOGNIZED;
-    return finish(o, t0);
+    return withLatency(o, t0);
   }
   std::string body;
   if (kasseRequest(true, "/api/entry?id=" + urlEncode(id), body) != 200) {
     o.result = "KASSE_OFFLINE";
     o.message = MSG_KASSE_OFFLINE;
-    return finish(o, t0);
+    return withLatency(o, t0);
   }
   updateFree(body);
   o.result = jsonGetString(body, "result", "ERROR");
   if (o.result == "OK") {
-    barrierOpen(entryGate);  // sofort oeffnen, danach erst die Zeit stoppen (NFR1)
+    barrierOpen(entryBarrier);  // sofort oeffnen, danach erst die Zeit stoppen (NFR1)
     o.opened = true;
     o.message = "Willkommen, die Schranke öffnet. Freie Plätze: " + toDecimal((uint32_t)lastFree) + ".";
   } else if (o.result == "FULL") {
@@ -205,29 +203,29 @@ static Outcome processEntry(const std::string &raw) {
   } else {
     o.message = MSG_NOT_RECOGNIZED;  // ungueltiges Kennzeichen: wie nicht erkannt behandeln
   }
-  return finish(o, t0);
+  return withLatency(o, t0);
 }
 
-static Outcome processExit(const std::string &raw) {
+static Outcome decideExit(const std::string &raw) {
   uint32_t t0 = millis();
   Outcome o = {"", "", false, 0};
   std::string id = normalizeId(raw);
   if (id.empty()) {
     o.result = "NOT_RECOGNIZED";
     o.message = MSG_NOT_RECOGNIZED;
-    return finish(o, t0);
+    return withLatency(o, t0);
   }
   std::string body;
   if (kasseRequest(true, "/api/exit?id=" + urlEncode(id), body) != 200) {
     o.result = "KASSE_OFFLINE";
     o.message = MSG_KASSE_OFFLINE;
-    return finish(o, t0);
+    return withLatency(o, t0);
   }
   updateFree(body);
   o.result = jsonGetString(body, "result", "ERROR");
   std::string due = jsonGetString(body, "due", "0.00");
   if (o.result == "OPEN") {
-    barrierOpen(exitGate);
+    barrierOpen(exitBarrier);
     o.opened = true;
     o.message = "Gute Fahrt, die Schranke öffnet.";
   } else if (o.result == "UNPAID") {
@@ -238,34 +236,34 @@ static Outcome processExit(const std::string &raw) {
   } else {
     o.message = "Fahrzeug nicht registriert. Bitte die Ruftaste drücken.";
   }
-  return finish(o, t0);
+  return withLatency(o, t0);
 }
 
 // Zeigt das Ergebnis am Tor an und protokolliert es (Latenz fuer NFR1).
-static void report(Barrier &gate, const std::string &id, const Outcome &o) {
-  gate.text = o.message;
+static void showOutcome(Barrier &barrier, const std::string &id, const Outcome &o) {
+  barrier.text = o.message;
   if (o.opened) {
     lastLatencyMs = (int32_t)o.latencyMs;
   }
-  logEvent("RESULT gate=%s id=%s result=%s opened=%d latency_ms=%u free=%d%s", gate.name, id.c_str(),
+  logEvent("RESULT gate=%s id=%s result=%s opened=%d latency_ms=%u free=%d%s", barrier.name, id.c_str(),
            o.result.c_str(), o.opened ? 1 : 0, (unsigned)o.latencyMs, lastFree,
            o.opened && o.latencyMs > MAX_REACTION_MS ? " SLOW" : "");
 }
 
-static void doEntry(const std::string &raw) { report(entryGate, normalizeId(raw), processEntry(raw)); }
+static void performEntry(const std::string &raw) { showOutcome(entryBarrier, normalizeId(raw), decideEntry(raw)); }
 
-static void doExit(const std::string &raw) { report(exitGate, normalizeId(raw), processExit(raw)); }
+static void performExit(const std::string &raw) { showOutcome(exitBarrier, normalizeId(raw), decideExit(raw)); }
 
-static void doCall(bool outbound) {
-  Barrier &gate = outbound ? exitGate : entryGate;
+static void performCall(bool outbound) {
+  Barrier &barrier = outbound ? exitBarrier : entryBarrier;
   if (callActive) {
-    gate.text = "Es läuft bereits eine Anfrage an die Servicezentrale. Bitte warten.";
+    barrier.text = "Es läuft bereits eine Anfrage an die Servicezentrale. Bitte warten.";
     return;
   }
   std::string body;
   if (kasseRequest(true, std::string("/api/call?dir=") + (outbound ? "out" : "in"), body) != 200) {
-    gate.text = MSG_KASSE_OFFLINE;
-    logEvent("CALL gate=%s result=KASSE_OFFLINE", gate.name);
+    barrier.text = MSG_KASSE_OFFLINE;
+    logEvent("CALL gate=%s result=KASSE_OFFLINE", barrier.name);
     return;
   }
   callNo = (uint32_t)jsonGetInt(body, "call", 0);
@@ -273,8 +271,8 @@ static void doCall(bool outbound) {
   callActive = true;
   callStartMs = millis();
   lastCallPollMs = callStartMs;
-  gate.text = "Die Servicezentrale wurde gerufen. Bitte warten.";
-  logEvent("CALL gate=%s no=%u state=PENDING", gate.name, (unsigned)callNo);
+  barrier.text = "Die Servicezentrale wurde gerufen. Bitte warten.";
+  logEvent("CALL gate=%s no=%u state=PENDING", barrier.name, (unsigned)callNo);
 }
 
 // Fragt bei offener Ruftaste-Anfrage den Stand ab (US7).
@@ -283,14 +281,14 @@ static void pollCall() {
     return;
   }
   lastCallPollMs = millis();
-  Barrier &gate = callOutbound ? exitGate : entryGate;
+  Barrier &barrier = callOutbound ? exitBarrier : entryBarrier;
   std::string body;
   int code = kasseRequest(false, "/api/callstatus?call=" + toDecimal(callNo), body);
   if (code == 404) {
     // Kasse kennt die Anfrage nicht mehr (z. B. nach einem Neustart): nicht ewig warten.
     callActive = false;
-    gate.text = "Die Anfrage ist der Kasse nicht mehr bekannt. Bitte die Ruftaste erneut drücken.";
-    logEvent("CALL gate=%s no=%u state=UNKNOWN", gate.name, (unsigned)callNo);
+    barrier.text = "Die Anfrage ist der Kasse nicht mehr bekannt. Bitte die Ruftaste erneut drücken.";
+    logEvent("CALL gate=%s no=%u state=UNKNOWN", barrier.name, (unsigned)callNo);
     return;
   }
   if (code != 200) {
@@ -300,31 +298,31 @@ static void pollCall() {
   uint32_t waitedMs = millis() - callStartMs;
   if (state == "approved") {
     callActive = false;
-    barrierOpen(gate);
+    barrierOpen(barrier);
     std::string ticket = jsonGetString(body, "ticket", "");
-    gate.text = callOutbound ? "Freigabe durch die Servicezentrale, die Schranke öffnet."
+    barrier.text = callOutbound ? "Freigabe durch die Servicezentrale, die Schranke öffnet."
                              : "Ticket " + ticket + " ausgegeben, die Schranke öffnet.";
-    logEvent("CALL gate=%s no=%u state=APPROVED ticket=%s waited_ms=%u", gate.name, (unsigned)callNo,
+    logEvent("CALL gate=%s no=%u state=APPROVED ticket=%s waited_ms=%u", barrier.name, (unsigned)callNo,
              ticket.c_str(), (unsigned)waitedMs);
   } else if (state == "rejected") {
     callActive = false;
-    gate.text = "Die Servicezentrale hat die Anfrage abgelehnt.";
-    logEvent("CALL gate=%s no=%u state=REJECTED waited_ms=%u", gate.name, (unsigned)callNo, (unsigned)waitedMs);
+    barrier.text = "Die Servicezentrale hat die Anfrage abgelehnt.";
+    logEvent("CALL gate=%s no=%u state=REJECTED waited_ms=%u", barrier.name, (unsigned)callNo, (unsigned)waitedMs);
   } else if (waitedMs > SERVICE_CALL_TARGET_MS) {
-    gate.text = "Die Servicezentrale antwortet noch nicht. Bitte weiter warten.";
+    barrier.text = "Die Servicezentrale antwortet noch nicht. Bitte weiter warten.";
   }
 }
 
 // ---- Weboberflaeche --------------------------------------------------------
 
-static std::string gateJson(const Barrier &b) {
-  return std::string("{\"open\":") + jsonBool(b.isOpen) + ",\"text\":" + jsonQuote(b.text) + "}";
+static std::string barrierJson(const Barrier &barrier) {
+  return std::string("{\"open\":") + jsonBool(barrier.isOpen) + ",\"text\":" + jsonQuote(barrier.text) + "}";
 }
 
-static void handleStatus() {
+static void handleHttpStatus() {
   std::string json = std::string("{\"online\":") + jsonBool(kasseOnline) + ",\"free\":" +
                      std::to_string(lastFree) + ",\"capacity\":" + std::to_string(lastCapacity) +
-                     ",\"entry\":" + gateJson(entryGate) + ",\"exit\":" + gateJson(exitGate) +
+                     ",\"entry\":" + barrierJson(entryBarrier) + ",\"exit\":" + barrierJson(exitBarrier) +
                      ",\"latencyMs\":" + std::to_string(lastLatencyMs) + ",\"log\":[";
   const std::vector<std::string> &logLines = eventLog.lines();
   for (size_t i = 0; i < logLines.size(); i++) {
@@ -335,18 +333,18 @@ static void handleStatus() {
   sendJson(server, 200, json);
 }
 
-static void handleEnter() {
-  doEntry(server.arg("id").c_str());
+static void handleHttpEnter() {
+  performEntry(server.arg("id").c_str());
   sendJson(server, 200, "{\"result\":\"DONE\"}");
 }
 
-static void handleExitRequest() {
-  doExit(server.arg("id").c_str());
+static void handleHttpExit() {
+  performExit(server.arg("id").c_str());
   sendJson(server, 200, "{\"result\":\"DONE\"}");
 }
 
-static void handleCallRequest() {
-  doCall(server.arg("dir") == "out");
+static void handleHttpCall() {
+  performCall(server.arg("dir") == "out");
   sendJson(server, 200, "{\"result\":\"DONE\"}");
 }
 
@@ -355,7 +353,7 @@ static void handleCallRequest() {
 static void printStatus() {
   Serial.printf("STATUS wifi=%d kasse=%d free=%d capacity=%d entry=%s exit=%s call=%d ip=%s up=%u\n",
                 WiFi.status() == WL_CONNECTED ? 1 : 0, kasseOnline ? 1 : 0, lastFree, lastCapacity,
-                entryGate.isOpen ? "open" : "closed", exitGate.isOpen ? "open" : "closed", callActive ? 1 : 0,
+                entryBarrier.isOpen ? "open" : "closed", exitBarrier.isOpen ? "open" : "closed", callActive ? 1 : 0,
                 WiFi.localIP().toString().c_str(), (unsigned)(millis() / MILLIS_PER_SECOND));
 }
 
@@ -375,20 +373,20 @@ static void handleCommand(char *line) {
     }
     Serial.println("LOG_END");
   } else if (strcmp(cmd, "enter") == 0) {
-    doEntry(arg);
+    performEntry(arg);
   } else if (strcmp(cmd, "exit") == 0) {
-    doExit(arg);
+    performExit(arg);
   } else if (strcmp(cmd, "call") == 0) {
-    doCall(arg == "out");
+    performCall(arg == "out");
   } else if (strcmp(cmd, "servo") == 0) {
     // Verdrahtungstest: servo in|out open|close
-    Barrier &gate = arg.compare(0, 3, "out") == 0 ? exitGate : entryGate;
+    Barrier &barrier = arg.compare(0, 3, "out") == 0 ? exitBarrier : entryBarrier;
     if (arg.find("open") != std::string::npos) {
-      barrierOpen(gate);
+      barrierOpen(barrier);
     } else {
-      barrierClose(gate);
+      barrierClose(barrier);
     }
-    Serial.printf("SERVO gate=%s pin=%u state=%s\n", gate.name, (unsigned)gate.pin, gate.isOpen ? "open" : "closed");
+    Serial.printf("SERVO gate=%s pin=%u state=%s\n", barrier.name, (unsigned)barrier.pin, barrier.isOpen ? "open" : "closed");
   } else {
     Serial.println("UNKNOWN_COMMAND (enter <id> | exit <id> | call in|out | servo in|out open|close | status)");
   }
@@ -435,17 +433,17 @@ void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
 
-  barrierInit(entryGate);
-  barrierInit(exitGate);
+  barrierInit(entryBarrier);
+  barrierInit(exitBarrier);
 
   startWifi();
 
   server.on("/", HTTP_GET, []() { server.send(200, "text/html; charset=utf-8", String(SCHRANKE_HTML)); });
   server.on("/style.css", HTTP_GET, []() { server.send(200, "text/css; charset=utf-8", String(STYLE_CSS)); });
-  server.on("/api/status", HTTP_GET, handleStatus);
-  server.on("/api/enter", HTTP_POST, handleEnter);
-  server.on("/api/exit", HTTP_POST, handleExitRequest);
-  server.on("/api/call", HTTP_POST, handleCallRequest);
+  server.on("/api/status", HTTP_GET, handleHttpStatus);
+  server.on("/api/enter", HTTP_POST, handleHttpEnter);
+  server.on("/api/exit", HTTP_POST, handleHttpExit);
+  server.on("/api/call", HTTP_POST, handleHttpCall);
   server.begin();
 
   rp2040.wdt_begin(WATCHDOG_MS);  // haengt die Hauptschleife, startet die Schranke selbst neu
@@ -458,8 +456,8 @@ void loop() {
   keepWifi();
   server.handleClient();
   readSerial();
-  barrierUpdate(entryGate);
-  barrierUpdate(exitGate);
+  barrierUpdate(entryBarrier);
+  barrierUpdate(exitBarrier);
   pollCall();
 
   // Anzeige der freien Plaetze regelmaessig aktualisieren (US2: spaetestens nach 5 s).
