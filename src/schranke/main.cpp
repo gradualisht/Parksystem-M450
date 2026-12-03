@@ -48,8 +48,8 @@ static Barrier exitBarrier = {"ausfahrt", &exitServo, PIN_SERVO_EXIT, false, 0, 
 struct Outcome {
   std::string result;   // z. B. OK, FULL, UNPAID, NOT_RECOGNIZED, KASSE_OFFLINE
   std::string message;  // Anzeigetext fuer den Gast
-  bool opened;
-  uint32_t latencyMs;   // Zeit von der Erkennung bis zum Servo-Befehl (NFR1)
+  bool opened = false;
+  uint32_t latencyMs = 0;  // Zeit von der Erkennung bis zum Servo-Befehl (NFR1)
 };
 
 static int lastFree = -1;
@@ -165,89 +165,96 @@ static void pollFree() {
   }
 }
 
+// US2: Die Anzeige der freien Plaetze wird spaetestens nach 5 s aktualisiert, FREE_POLL_MS liegt darunter.
+static void pollFreeIfDue() {
+  if (WiFi.status() == WL_CONNECTED && millis() - lastFreePollMs >= FREE_POLL_MS) {
+    lastFreePollMs = millis();
+    pollFree();
+  }
+}
+
 // ---- Vorgaenge (US1, US6, US7) ---------------------------------------------
 
 static const char MSG_NOT_RECOGNIZED[] = "Kennzeichen nicht erkannt. Bitte die Ruftaste drücken.";
 static const char MSG_KASSE_OFFLINE[] = "Kasse nicht erreichbar. Schranke bleibt geschlossen.";
 
-static Outcome withLatency(Outcome o, uint32_t startMs) {
-  o.latencyMs = millis() - startMs;
-  return o;
+static Outcome withLatency(Outcome outcome, uint32_t startMs) {
+  outcome.latencyMs = millis() - startMs;
+  return outcome;
+}
+
+// Gemeinsamer Ablauf von Einfahrt und Ausfahrt: Kennzeichen pruefen, die Kasse fragen, freie Plaetze
+// uebernehmen. Liefert true, wenn die Kasse geantwortet hat. Sonst steht der Grund schon in outcome.
+static bool askKasse(const std::string &pathWithIdParam, const std::string &id, Outcome &outcome,
+                     std::string &body) {
+  if (id.empty()) {
+    outcome.result = "NOT_RECOGNIZED";
+    outcome.message = MSG_NOT_RECOGNIZED;
+    return false;
+  }
+  if (kasseRequest(true, pathWithIdParam + urlEncode(id), body) != 200) {
+    outcome.result = "KASSE_OFFLINE";
+    outcome.message = MSG_KASSE_OFFLINE;
+    return false;
+  }
+  updateFree(body);
+  outcome.result = jsonGetString(body, "result", "ERROR");
+  return true;
 }
 
 static Outcome decideEntry(const std::string &raw) {
-  uint32_t t0 = millis();
-  Outcome o = {"", "", false, 0};
-  std::string id = normalizeId(raw);
-  if (id.empty()) {
-    o.result = "NOT_RECOGNIZED";
-    o.message = MSG_NOT_RECOGNIZED;
-    return withLatency(o, t0);
-  }
+  uint32_t startMs = millis();
+  Outcome outcome;
   std::string body;
-  if (kasseRequest(true, "/api/entry?id=" + urlEncode(id), body) != 200) {
-    o.result = "KASSE_OFFLINE";
-    o.message = MSG_KASSE_OFFLINE;
-    return withLatency(o, t0);
+  if (!askKasse("/api/entry?id=", normalizeId(raw), outcome, body)) {
+    return withLatency(outcome, startMs);
   }
-  updateFree(body);
-  o.result = jsonGetString(body, "result", "ERROR");
-  if (o.result == "OK") {
+  if (outcome.result == "OK") {
     barrierOpen(entryBarrier);  // sofort oeffnen, danach erst die Zeit stoppen (NFR1)
-    o.opened = true;
-    o.message = "Willkommen, die Schranke öffnet. Freie Plätze: " + toDecimal((uint32_t)lastFree) + ".";
-  } else if (o.result == "FULL") {
-    o.message = "Besetzt. Die Einfahrt ist gesperrt.";
-  } else if (o.result == "DUPLICATE") {
-    o.message = "Dieses Fahrzeug ist bereits im Parkhaus.";
+    outcome.opened = true;
+    outcome.message = "Willkommen, die Schranke öffnet. Freie Plätze: " + toDecimal((uint32_t)lastFree) + ".";
+  } else if (outcome.result == "FULL") {
+    outcome.message = "Besetzt. Die Einfahrt ist gesperrt.";
+  } else if (outcome.result == "DUPLICATE") {
+    outcome.message = "Dieses Fahrzeug ist bereits im Parkhaus.";
   } else {
-    o.message = MSG_NOT_RECOGNIZED;  // ungueltiges Kennzeichen: wie nicht erkannt behandeln
+    outcome.message = MSG_NOT_RECOGNIZED;  // ungueltiges Kennzeichen: wie nicht erkannt behandeln
   }
-  return withLatency(o, t0);
+  return withLatency(outcome, startMs);
 }
 
 static Outcome decideExit(const std::string &raw) {
-  uint32_t t0 = millis();
-  Outcome o = {"", "", false, 0};
-  std::string id = normalizeId(raw);
-  if (id.empty()) {
-    o.result = "NOT_RECOGNIZED";
-    o.message = MSG_NOT_RECOGNIZED;
-    return withLatency(o, t0);
-  }
+  uint32_t startMs = millis();
+  Outcome outcome;
   std::string body;
-  if (kasseRequest(true, "/api/exit?id=" + urlEncode(id), body) != 200) {
-    o.result = "KASSE_OFFLINE";
-    o.message = MSG_KASSE_OFFLINE;
-    return withLatency(o, t0);
+  if (!askKasse("/api/exit?id=", normalizeId(raw), outcome, body)) {
+    return withLatency(outcome, startMs);
   }
-  updateFree(body);
-  o.result = jsonGetString(body, "result", "ERROR");
   std::string due = jsonGetString(body, "due", "0.00");
-  if (o.result == "OPEN") {
+  if (outcome.result == "OPEN") {
     barrierOpen(exitBarrier);
-    o.opened = true;
-    o.message = "Gute Fahrt, die Schranke öffnet.";
-  } else if (o.result == "UNPAID") {
-    o.message = "Bitte zuerst an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
-  } else if (o.result == "EXPIRED") {
-    o.message = "Die Zahlung ist älter als " + toDecimal(PAID_VALID_SECONDS / SECONDS_PER_MINUTE) +
-                  " Minuten. Bitte an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
+    outcome.opened = true;
+    outcome.message = "Gute Fahrt, die Schranke öffnet.";
+  } else if (outcome.result == "UNPAID") {
+    outcome.message = "Bitte zuerst an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
+  } else if (outcome.result == "EXPIRED") {
+    outcome.message = "Die Zahlung ist älter als " + toDecimal(PAID_VALID_SECONDS / SECONDS_PER_MINUTE) +
+                      " Minuten. Bitte an der Kasse bezahlen. Offener Betrag: CHF " + due + ".";
   } else {
-    o.message = "Fahrzeug nicht registriert. Bitte die Ruftaste drücken.";
+    outcome.message = "Fahrzeug nicht registriert. Bitte die Ruftaste drücken.";
   }
-  return withLatency(o, t0);
+  return withLatency(outcome, startMs);
 }
 
 // Zeigt das Ergebnis am Tor an und protokolliert es (Latenz fuer NFR1).
-static void showOutcome(Barrier &barrier, const std::string &id, const Outcome &o) {
-  barrier.text = o.message;
-  if (o.opened) {
-    lastLatencyMs = (int32_t)o.latencyMs;
+static void showOutcome(Barrier &barrier, const std::string &id, const Outcome &outcome) {
+  barrier.text = outcome.message;
+  if (outcome.opened) {
+    lastLatencyMs = (int32_t)outcome.latencyMs;
   }
   logEvent("RESULT gate=%s id=%s result=%s opened=%d latency_ms=%u free=%d%s", barrier.name, id.c_str(),
-           o.result.c_str(), o.opened ? 1 : 0, (unsigned)o.latencyMs, lastFree,
-           o.opened && o.latencyMs > MAX_REACTION_MS ? " SLOW" : "");
+           outcome.result.c_str(), outcome.opened ? 1 : 0, (unsigned)outcome.latencyMs, lastFree,
+           outcome.opened && outcome.latencyMs > MAX_REACTION_MS ? " SLOW" : "");
 }
 
 static void performEntry(const std::string &raw) { showOutcome(entryBarrier, normalizeId(raw), decideEntry(raw)); }
@@ -275,41 +282,56 @@ static void performCall(bool outbound) {
   logEvent("CALL gate=%s no=%u state=PENDING", barrier.name, (unsigned)callNo);
 }
 
+static Barrier &callBarrier() { return callOutbound ? exitBarrier : entryBarrier; }
+
+// Die Kasse kennt die Anfrage nicht mehr (z. B. nach einem Neustart): nicht ewig warten.
+static void onCallUnknown() {
+  callActive = false;
+  callBarrier().text = "Die Anfrage ist der Kasse nicht mehr bekannt. Bitte die Ruftaste erneut drücken.";
+  logEvent("CALL gate=%s no=%u state=UNKNOWN", callBarrier().name, (unsigned)callNo);
+}
+
+static void onCallApproved(const std::string &body, uint32_t waitedMs) {
+  Barrier &barrier = callBarrier();
+  callActive = false;
+  barrierOpen(barrier);
+  std::string ticket = jsonGetString(body, "ticket", "");
+  barrier.text = callOutbound ? "Freigabe durch die Servicezentrale, die Schranke öffnet."
+                              : "Ticket " + ticket + " ausgegeben, die Schranke öffnet.";
+  logEvent("CALL gate=%s no=%u state=APPROVED ticket=%s waited_ms=%u", barrier.name, (unsigned)callNo,
+           ticket.c_str(), (unsigned)waitedMs);
+}
+
+static void onCallRejected(uint32_t waitedMs) {
+  callActive = false;
+  callBarrier().text = "Die Servicezentrale hat die Anfrage abgelehnt.";
+  logEvent("CALL gate=%s no=%u state=REJECTED waited_ms=%u", callBarrier().name, (unsigned)callNo, (unsigned)waitedMs);
+}
+
+static void onCallStatus(const std::string &body) {
+  std::string state = jsonGetString(body, "state", "pending");
+  uint32_t waitedMs = millis() - callStartMs;
+  if (state == "approved") {
+    onCallApproved(body, waitedMs);
+  } else if (state == "rejected") {
+    onCallRejected(waitedMs);
+  } else if (waitedMs > SERVICE_CALL_TARGET_MS) {
+    callBarrier().text = "Die Servicezentrale antwortet noch nicht. Bitte weiter warten.";
+  }
+}
+
 // Fragt bei offener Ruftaste-Anfrage den Stand ab (US7).
 static void pollCall() {
   if (!callActive || millis() - lastCallPollMs < CALL_POLL_MS) {
     return;
   }
   lastCallPollMs = millis();
-  Barrier &barrier = callOutbound ? exitBarrier : entryBarrier;
   std::string body;
   int code = kasseRequest(false, "/api/callstatus?call=" + toDecimal(callNo), body);
   if (code == 404) {
-    // Kasse kennt die Anfrage nicht mehr (z. B. nach einem Neustart): nicht ewig warten.
-    callActive = false;
-    barrier.text = "Die Anfrage ist der Kasse nicht mehr bekannt. Bitte die Ruftaste erneut drücken.";
-    logEvent("CALL gate=%s no=%u state=UNKNOWN", barrier.name, (unsigned)callNo);
-    return;
-  }
-  if (code != 200) {
-    return;
-  }
-  std::string state = jsonGetString(body, "state", "pending");
-  uint32_t waitedMs = millis() - callStartMs;
-  if (state == "approved") {
-    callActive = false;
-    barrierOpen(barrier);
-    std::string ticket = jsonGetString(body, "ticket", "");
-    barrier.text = callOutbound ? "Freigabe durch die Servicezentrale, die Schranke öffnet."
-                             : "Ticket " + ticket + " ausgegeben, die Schranke öffnet.";
-    logEvent("CALL gate=%s no=%u state=APPROVED ticket=%s waited_ms=%u", barrier.name, (unsigned)callNo,
-             ticket.c_str(), (unsigned)waitedMs);
-  } else if (state == "rejected") {
-    callActive = false;
-    barrier.text = "Die Servicezentrale hat die Anfrage abgelehnt.";
-    logEvent("CALL gate=%s no=%u state=REJECTED waited_ms=%u", barrier.name, (unsigned)callNo, (unsigned)waitedMs);
-  } else if (waitedMs > SERVICE_CALL_TARGET_MS) {
-    barrier.text = "Die Servicezentrale antwortet noch nicht. Bitte weiter warten.";
+    onCallUnknown();
+  } else if (code == 200) {
+    onCallStatus(body);
   }
 }
 
@@ -357,6 +379,17 @@ static void printStatus() {
                 WiFi.localIP().toString().c_str(), (unsigned)(millis() / MILLIS_PER_SECOND));
 }
 
+// Verdrahtungstest: servo in|out open|close
+static void moveServoFromConsole(const std::string &arg) {
+  Barrier &barrier = arg.compare(0, 3, "out") == 0 ? exitBarrier : entryBarrier;
+  if (arg.find("open") != std::string::npos) {
+    barrierOpen(barrier);
+  } else {
+    barrierClose(barrier);
+  }
+  Serial.printf("SERVO gate=%s pin=%u state=%s\n", barrier.name, (unsigned)barrier.pin, barrier.isOpen ? "open" : "closed");
+}
+
 static void handleCommand(char *line) {
   char *space = strchr(line, ' ');
   std::string arg;
@@ -379,14 +412,7 @@ static void handleCommand(char *line) {
   } else if (strcmp(cmd, "call") == 0) {
     performCall(arg == "out");
   } else if (strcmp(cmd, "servo") == 0) {
-    // Verdrahtungstest: servo in|out open|close
-    Barrier &barrier = arg.compare(0, 3, "out") == 0 ? exitBarrier : entryBarrier;
-    if (arg.find("open") != std::string::npos) {
-      barrierOpen(barrier);
-    } else {
-      barrierClose(barrier);
-    }
-    Serial.printf("SERVO gate=%s pin=%u state=%s\n", barrier.name, (unsigned)barrier.pin, barrier.isOpen ? "open" : "closed");
+    moveServoFromConsole(arg);
   } else {
     Serial.println("UNKNOWN_COMMAND (enter <id> | exit <id> | call in|out | servo in|out open|close | status)");
   }
@@ -459,11 +485,6 @@ void loop() {
   barrierUpdate(entryBarrier);
   barrierUpdate(exitBarrier);
   pollCall();
-
-  // Anzeige der freien Plaetze regelmaessig aktualisieren (US2: spaetestens nach 5 s).
-  if (WiFi.status() == WL_CONNECTED && millis() - lastFreePollMs >= FREE_POLL_MS) {
-    lastFreePollMs = millis();
-    pollFree();
-  }
+  pollFreeIfDue();
   digitalWrite(LED_BUILTIN, kasseOnline ? HIGH : LOW);
 }
